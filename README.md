@@ -50,7 +50,8 @@ python -m app.init_admin
 ## 环境
 
 - 项目 `.venv` 使用 Python 3.12.14；全局 Python 3.14 不再是项目默认解释器。
-- 已安装 FastAPI、SQLAlchemy、Pydantic、Uvicorn、pytest、PyMySQL 和 Alembic。
+- 已安装 FastAPI、SQLAlchemy、Pydantic、Uvicorn、pytest、PyMySQL、cryptography
+  和 Alembic。
   APScheduler、Chroma、BGE、Jieba、rank_bm25 和 FISCO SDK 尚未安装。
 - 依赖锁定在 `requirements-lock.txt`；`pyproject.toml` 保留版本范围。
 - MySQL 8 是目标数据库；当前开发和测试默认使用 SQLite。

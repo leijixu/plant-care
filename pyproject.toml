@@ -16,6 +16,7 @@ test = [
 ]
 mysql = [
     "pymysql>=1.1,<2",
+    "cryptography>=42,<48",
     "alembic>=1.13,<2",
 ]
 
