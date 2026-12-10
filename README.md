@@ -54,7 +54,8 @@ python -m app.init_admin
   和 Alembic。
   APScheduler、Chroma、BGE、Jieba、rank_bm25 和 FISCO SDK 尚未安装。
 - 依赖锁定在 `requirements-lock.txt`；`pyproject.toml` 保留版本范围。
-- MySQL 8 是目标数据库；当前开发和测试默认使用 SQLite。
+- MySQL 8 主流程 smoke 已通过（11 张表、登录、任务/工单/验收/存证校验）；
+  11 项自动化测试仍默认使用 SQLite，MySQL 边界测试待补。
 - 生产环境必须设置 `PLANT_CARE_JWT_SECRET`。设置 `PLANT_CARE_ENV=production`
   且缺少密钥时，应用会拒绝启动。
 - `/api/_test` 下的篡改演示路由默认关闭；只有测试显式传入
