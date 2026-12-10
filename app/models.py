@@ -133,9 +133,30 @@ class Evidence(Base):
     biz_id: Mapped[int] = mapped_column(Integer)
     payload_json: Mapped[str] = mapped_column(Text)
     data_hash: Mapped[str] = mapped_column(String(64))
+    photo_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     tx_hash: Mapped[str] = mapped_column(String(66), unique=True)
     block_number: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class WorkPhoto(Base):
+    __tablename__ = "work_photo"
+    __table_args__ = (
+        UniqueConstraint("order_id", "sha256", name="uq_work_photo_order_sha"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int] = mapped_column(
+        ForeignKey("work_order.id"), index=True
+    )
+    path: Mapped[str] = mapped_column(String(255))
+    original_name: Mapped[str] = mapped_column(String(255))
+    size: Mapped[int] = mapped_column(Integer)
+    mime_type: Mapped[str] = mapped_column(String(64))
+    sha256: Mapped[str] = mapped_column(String(64), index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )
 
 
 class TaskAssignmentLog(Base):

@@ -75,4 +75,12 @@ class VerifyResponse(BaseModel):
     consistent: bool
     expected_hash: str
     actual_hash: str
+    photo_hash: str | None = None
+    photos_consistent: bool = True
+
+
+class PhotoVerifyResponse(BaseModel):
+    consistent: bool
+    expected_photo_hash: str | None = None
+    actual_photo_hash: str | None = None
 

@@ -34,6 +34,17 @@ python -m app.init_admin
 每日任务由应用生命周期中的异步循环调用同一生成服务。首次启动后立即执行一次，
 之后每 24 小时扫描一次。接口 `/api/tasks/generate` 供测试和演示手动触发。
 
+## 照片
+
+- `POST /api/work-orders/{order_id}/photos`：养护人员给已提交工单上传 1 至 5 张
+  JPG/PNG，单张不超过 5MB。
+- `GET /api/work-orders/{order_id}/photos`：按权限返回照片元数据。
+- `GET /api/work-orders/{order_id}/photos/{photo_id}`：鉴权下载，不暴露静态目录。
+- `GET /api/work-orders/{order_id}/photos/verify`：重新计算文件 SHA-256，检查照片是否被改动。
+
+照片默认存到 `uploads/`，可用 `PLANT_CARE_UPLOAD_DIR` 覆盖；`work_photo` 保存路径、
+大小、MIME 和 SHA-256，`evidence.photo_hash` 保存按哈希排序后的组合摘要。
+
 ## VS Code
 
 1. 用 VS Code 打开文件夹 `C:\Users\李嘉轩\Desktop\毕业设计\代码\plant-care`。
@@ -51,15 +62,15 @@ python -m app.init_admin
 
 - 项目 `.venv` 使用 Python 3.12.14；全局 Python 3.14 不再是项目默认解释器。
 - 已安装 FastAPI、SQLAlchemy、Pydantic、Uvicorn、pytest、PyMySQL、cryptography
-  和 Alembic。
+  Pillow、python-multipart 和 Alembic。
   APScheduler、Chroma、BGE、Jieba、rank_bm25 和 FISCO SDK 尚未安装。
 - 依赖锁定在 `requirements-lock.txt`；`pyproject.toml` 保留版本范围。
-- MySQL 8 主流程 smoke 已通过（11 张表、登录、任务/工单/验收/存证校验）；
-  11 项自动化测试仍默认使用 SQLite，MySQL 边界测试待补。
+- MySQL 8 主流程和照片 smoke 已通过（12 张表、照片上传、照片校验、存证校验）；
+  13 项自动化测试仍默认使用 SQLite，MySQL 边界测试待补。
 - 生产环境必须设置 `PLANT_CARE_JWT_SECRET`。设置 `PLANT_CARE_ENV=production`
   且缺少密钥时，应用会拒绝启动。
 - `/api/_test` 下的篡改演示路由默认关闭；只有测试显式传入
-  `enable_test_routes=True` 时才注册。公开 OpenAPI 路径为 16 条。
+  `enable_test_routes=True` 时才注册。公开 OpenAPI 路径为 19 条。
 
 ## 测试
 
@@ -67,7 +78,7 @@ python -m app.init_admin
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-当前 11 个测试全部通过，覆盖：
+当前 13 个测试全部通过，覆盖：
 
 - 登录、JWT 篡改与过期、加盐密码哈希和四类角色。
 - 客户、点位、植株、养护方案、任务生成、工单、验收和存证校验。
@@ -78,19 +89,20 @@ python -m app.init_admin
 - 修改工单备注后，哈希校验返回不一致。
 - 客户 A 不能读取客户 B 的存证。
 - 养护人员不能提交指派给其他养护人员的任务。
+- 照片上传、列表、鉴权下载、越权拦截、照片篡改校验和存证照片摘要。
 
 ## 当前边界
 
 - 当前只有后端 API，尚未实现 Vue 三端页面。
 - 当前只有本地账本，尚未部署 FISCO BCOS。
 - 当前已实现 JWT 登录、四类角色和客户数据隔离。
-- 当前没有登录失败锁定、登出令牌失效、照片上传、逾期作废、RAG、结算和完整统计。
+- 当前没有登录失败锁定、登出令牌失效、逾期作废、RAG、结算和完整统计。
 - 当前用应用内异步循环完成每日生成，尚未接 APScheduler 或分布式调度。
 - 本地账本只能证明快照生成后是否被改动，不能证明照片、定位和现场事实本身真实。
 - 上述未完成功能按需求和执行规划继续实现，不能写成已经交付。
 
 ## 下一步
 
-实现照片元数据和 SHA-256、退回后的补做任务、逾期标记。完整顺序见
+实现退回后的补做任务、逾期标记和客户查询完善，然后进入 FISCO 时间盒。完整顺序见
 `docs/下一步执行清单.md`。
 

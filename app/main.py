@@ -4,9 +4,11 @@ from collections.abc import Generator
 from datetime import datetime, timezone
 import logging
 import os
+from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException, status
-from sqlalchemy import select
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile, status
+from fastapi.responses import FileResponse
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -19,7 +21,12 @@ from .auth import (
     require_roles,
     verify_password,
 )
-from .database import Base, build_database, session_dependency
+from .database import (
+    Base,
+    build_database,
+    ensure_evidence_photo_hash,
+    session_dependency,
+)
 from .evidence import (
     EvidenceBackend,
     LocalLedger,
@@ -39,11 +46,23 @@ from .models import (
     TaskAssignmentLog,
     User,
     WorkOrder,
+    WorkPhoto,
+)
+from .photos import (
+    MAX_PHOTOS,
+    SavedPhoto,
+    combine_photo_hashes,
+    default_upload_dir,
+    file_sha256,
+    remove_photo,
+    resolve_photo,
+    save_photo,
 )
 from .schemas import (
     AcceptanceCreate,
     CustomerCreate,
     LoginRequest,
+    PhotoVerifyResponse,
     PlanApply,
     PlanCreate,
     PlantCreate,
@@ -61,11 +80,89 @@ from .runner import install_scheduler
 logger = logging.getLogger(__name__)
 
 
+def photo_json(photo: WorkPhoto) -> dict:
+    return {
+        "id": photo.id,
+        "order_id": photo.order_id,
+        "original_name": photo.original_name,
+        "size": photo.size,
+        "mime_type": photo.mime_type,
+        "sha256": photo.sha256,
+    }
+
+
+def order_for_identity(
+    db: Session, identity: Identity, order_id: int
+) -> WorkOrder:
+    order = db.get(WorkOrder, order_id)
+    if order is None:
+        raise HTTPException(404, "work order not found")
+    if identity.role in {"admin", "dispatcher"}:
+        return order
+    if identity.role == "worker":
+        if order.worker_id != identity.id:
+            raise HTTPException(403, "work order is not assigned to you")
+        return order
+    if identity.role == "customer":
+        task = db.get(MaintenanceTask, order.task_id)
+        plant = db.get(Plant, task.plant_id) if task else None
+        site = db.get(Site, plant.site_id) if plant else None
+        if site is None:
+            raise HTTPException(404, "work order not found")
+        require_customer_access(identity, site.customer_id)
+        return order
+    raise HTTPException(403, "role is not allowed")
+
+
+def photo_integrity(
+    db: Session,
+    order_id: int,
+    root: Path,
+    expected_hash: str | None,
+) -> tuple[bool, str | None]:
+    photos = db.scalars(
+        select(WorkPhoto)
+        .where(WorkPhoto.order_id == order_id)
+        .order_by(WorkPhoto.id)
+    ).all()
+    if not photos:
+        return (expected_hash is None, None)
+
+    hashes: list[str | None] = []
+    consistent = True
+    for photo in photos:
+        try:
+            path = resolve_photo(root, photo.path)
+        except HTTPException:
+            consistent = False
+            hashes.append(None)
+            continue
+        if not path.is_file():
+            consistent = False
+            hashes.append(None)
+            continue
+        current = file_sha256(path)
+        if current != photo.sha256:
+            consistent = False
+        hashes.append(current)
+
+    if any(item is None for item in hashes):
+        actual = None
+    else:
+        actual = combine_photo_hashes(
+            [item for item in hashes if item is not None]
+        )
+    if expected_hash is not None and actual != expected_hash:
+        consistent = False
+    return (consistent, actual)
+
+
 def create_app(
     database_url: str | None = None,
     backend: EvidenceBackend | None = None,
     jwt_secret: str | None = None,
     enable_test_routes: bool = False,
+    upload_dir: str | Path | None = None,
 ) -> FastAPI:
     database_url = (
         database_url
@@ -78,6 +175,9 @@ def create_app(
     app.state.engine = engine
     app.state.session_factory = factory
     app.state.ledger = ledger
+    app.state.upload_dir = (
+        Path(upload_dir).resolve() if upload_dir is not None else default_upload_dir()
+    )
     secret = jwt_secret or os.environ.get("PLANT_CARE_JWT_SECRET")
     if not secret:
         if os.environ.get("PLANT_CARE_ENV", "").lower() == "production":
@@ -91,6 +191,7 @@ def create_app(
         yield from session_dependency(factory)
 
     Base.metadata.create_all(engine)
+    ensure_evidence_photo_hash(engine)
 
     @app.get("/api/health")
     def health() -> dict[str, str]:
@@ -458,6 +559,173 @@ def create_app(
         }
 
     @app.post(
+        "/api/work-orders/{order_id}/photos",
+        status_code=status.HTTP_201_CREATED,
+        dependencies=[Depends(require_roles("worker"))],
+    )
+    async def upload_work_photos(
+        order_id: int,
+        photos: list[UploadFile] = File(...),
+        identity: Identity = Depends(current_identity),
+        db: Session = Depends(get_session),
+    ):
+        order = order_for_identity(db, identity, order_id)
+        if order.status != "submitted":
+            raise HTTPException(409, "photos can only be uploaded before acceptance")
+        if not 1 <= len(photos) <= MAX_PHOTOS:
+            raise HTTPException(400, f"upload between 1 and {MAX_PHOTOS} photos")
+
+        existing_count = (
+            db.scalar(
+                select(func.count())
+                .select_from(WorkPhoto)
+                .where(WorkPhoto.order_id == order.id)
+            )
+            or 0
+        )
+        if existing_count + len(photos) > MAX_PHOTOS:
+            raise HTTPException(400, f"a work order can have at most {MAX_PHOTOS} photos")
+
+        saved: list[SavedPhoto] = []
+
+        def cleanup_files() -> None:
+            for item in saved:
+                remove_photo(app.state.upload_dir, item.relative_path)
+
+        try:
+            for upload in photos:
+                saved.append(
+                    await save_photo(upload, order.id, app.state.upload_dir)
+                )
+
+            rows: list[WorkPhoto] = []
+            for item in saved:
+                photo = WorkPhoto(
+                    order_id=order.id,
+                    path=item.relative_path,
+                    original_name=item.original_name,
+                    size=item.size,
+                    mime_type=item.mime_type,
+                    sha256=item.sha256,
+                )
+                db.add(photo)
+                rows.append(photo)
+            db.flush()
+
+            all_photos = db.scalars(
+                select(WorkPhoto)
+                .where(WorkPhoto.order_id == order.id)
+                .order_by(WorkPhoto.id)
+            ).all()
+            photo_hash = combine_photo_hashes(
+                [row.sha256 for row in all_photos]
+            )
+            evidence = db.scalar(
+                select(Evidence).where(
+                    Evidence.biz_type == "WORK_ORDER",
+                    Evidence.biz_id == order.id,
+                )
+            )
+            if evidence is None:
+                evidence = create_evidence(
+                    db, ledger, "WORK_ORDER", order.id, order_payload(order)
+                )
+            evidence.photo_hash = photo_hash
+            db.commit()
+            return {
+                "order_id": order.id,
+                "photo_hash": photo_hash,
+                "photos": [photo_json(photo) for photo in rows],
+            }
+        except IntegrityError:
+            db.rollback()
+            cleanup_files()
+            raise HTTPException(409, "duplicate photo") from None
+        except HTTPException:
+            db.rollback()
+            cleanup_files()
+            raise
+        except Exception:
+            db.rollback()
+            cleanup_files()
+            raise
+
+    @app.get(
+        "/api/work-orders/{order_id}/photos",
+        dependencies=[
+            Depends(require_roles("admin", "dispatcher", "worker", "customer"))
+        ],
+    )
+    def list_work_photos(
+        order_id: int,
+        identity: Identity = Depends(current_identity),
+        db: Session = Depends(get_session),
+    ):
+        order = order_for_identity(db, identity, order_id)
+        photos = db.scalars(
+            select(WorkPhoto)
+            .where(WorkPhoto.order_id == order.id)
+            .order_by(WorkPhoto.id)
+        ).all()
+        return {
+            "order_id": order.id,
+            "photos": [photo_json(photo) for photo in photos],
+        }
+
+    @app.get(
+        "/api/work-orders/{order_id}/photos/verify",
+        dependencies=[
+            Depends(require_roles("admin", "dispatcher", "worker", "customer"))
+        ],
+    )
+    def verify_work_photos(
+        order_id: int,
+        identity: Identity = Depends(current_identity),
+        db: Session = Depends(get_session),
+    ) -> PhotoVerifyResponse:
+        order = order_for_identity(db, identity, order_id)
+        evidence = db.scalar(
+            select(Evidence).where(
+                Evidence.biz_type == "WORK_ORDER",
+                Evidence.biz_id == order.id,
+            )
+        )
+        expected = evidence.photo_hash if evidence else None
+        consistent, actual = photo_integrity(
+            db, order.id, app.state.upload_dir, expected
+        )
+        return PhotoVerifyResponse(
+            consistent=consistent,
+            expected_photo_hash=expected,
+            actual_photo_hash=actual,
+        )
+
+    @app.get(
+        "/api/work-orders/{order_id}/photos/{photo_id}",
+        dependencies=[
+            Depends(require_roles("admin", "dispatcher", "worker", "customer"))
+        ],
+    )
+    def download_work_photo(
+        order_id: int,
+        photo_id: int,
+        identity: Identity = Depends(current_identity),
+        db: Session = Depends(get_session),
+    ):
+        order = order_for_identity(db, identity, order_id)
+        photo = db.get(WorkPhoto, photo_id)
+        if photo is None or photo.order_id != order.id:
+            raise HTTPException(404, "photo not found")
+        path = resolve_photo(app.state.upload_dir, photo.path)
+        if not path.is_file():
+            raise HTTPException(404, "photo file not found")
+        return FileResponse(
+            path,
+            media_type=photo.mime_type,
+            filename=photo.original_name,
+        )
+
+    @app.post(
         "/api/work-orders/{order_id}/accept",
         dependencies=[Depends(require_roles("admin", "dispatcher"))],
     )
@@ -532,6 +800,7 @@ def create_app(
             "biz_type": evidence.biz_type,
             "biz_id": evidence.biz_id,
             "data_hash": evidence.data_hash,
+            "photo_hash": evidence.photo_hash,
             "tx_hash": evidence.tx_hash,
             "block_number": evidence.block_number,
         }
@@ -602,10 +871,20 @@ def create_app(
             == evidence.data_hash
             and chain_ok
         )
+        photos_consistent = True
+        current_photo_hash = None
+        if biz_type == "WORK_ORDER":
+            photos_consistent, current_photo_hash = photo_integrity(
+                db, biz_id, app.state.upload_dir, evidence.photo_hash
+            )
+            if evidence.photo_hash is not None and not photos_consistent:
+                consistent = False
         return VerifyResponse(
             consistent=consistent,
             expected_hash=evidence.data_hash,
             actual_hash=current_hash,
+            photo_hash=current_photo_hash,
+            photos_consistent=photos_consistent,
         )
 
     if enable_test_routes:
