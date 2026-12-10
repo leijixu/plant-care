@@ -1,0 +1,635 @@
+from __future__ import annotations
+
+from collections.abc import Generator
+from datetime import datetime, timezone
+import logging
+import os
+
+from fastapi import Depends, FastAPI, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, sessionmaker
+
+from .auth import (
+    Identity,
+    TokenCodec,
+    current_identity,
+    hash_password,
+    require_customer_access,
+    require_roles,
+    verify_password,
+)
+from .database import Base, build_database, session_dependency
+from .evidence import (
+    EvidenceBackend,
+    LocalLedger,
+    acceptance_payload,
+    create_evidence,
+    order_payload,
+)
+from .models import (
+    Acceptance,
+    Customer,
+    Evidence,
+    MaintenancePlan,
+    MaintenanceTask,
+    Plant,
+    PlanItem,
+    Site,
+    TaskAssignmentLog,
+    User,
+    WorkOrder,
+)
+from .schemas import (
+    AcceptanceCreate,
+    CustomerCreate,
+    LoginRequest,
+    PlanApply,
+    PlanCreate,
+    PlantCreate,
+    SiteCreate,
+    TaskDispatch,
+    TaskGenerate,
+    UserCreate,
+    VerifyResponse,
+    WorkOrderCreate,
+)
+from .scheduling import generate_due_tasks
+from .runner import install_scheduler
+
+
+logger = logging.getLogger(__name__)
+
+
+def create_app(
+    database_url: str | None = None,
+    backend: EvidenceBackend | None = None,
+    jwt_secret: str | None = None,
+    enable_test_routes: bool = False,
+) -> FastAPI:
+    database_url = (
+        database_url
+        or os.environ.get("PLANT_CARE_DB_URL")
+        or "sqlite:///./plant_care.db"
+    )
+    engine, factory = build_database(database_url)
+    ledger = backend or LocalLedger()
+    app = FastAPI(title="Plant Care Minimal Service", version="0.1.0")
+    app.state.engine = engine
+    app.state.session_factory = factory
+    app.state.ledger = ledger
+    secret = jwt_secret or os.environ.get("PLANT_CARE_JWT_SECRET")
+    if not secret:
+        if os.environ.get("PLANT_CARE_ENV", "").lower() == "production":
+            raise RuntimeError("PLANT_CARE_JWT_SECRET is required in production")
+        secret = "dev-only-change-this-secret-before-deployment"
+        logger.warning("using development JWT secret; set PLANT_CARE_JWT_SECRET")
+    app.state.token_codec = TokenCodec(secret)
+    install_scheduler(app)
+
+    def get_session() -> Generator[Session, None, None]:
+        yield from session_dependency(factory)
+
+    Base.metadata.create_all(engine)
+
+    @app.get("/api/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.post("/api/auth/login")
+    def login(body: LoginRequest, db: Session = Depends(get_session)):
+        user = db.scalar(select(User).where(User.username == body.username))
+        if user is None or not user.active or not verify_password(
+            body.password, user.password_hash
+        ):
+            raise HTTPException(401, "invalid username or password")
+        token = app.state.token_codec.issue(user.id)
+        return {
+            "access_token": token,
+            "token_type": "bearer",
+            "user": {
+                "id": user.id,
+                "username": user.username,
+                "role": user.role,
+                "customer_id": user.customer_id,
+            },
+        }
+
+    @app.get("/api/auth/me")
+    def me(identity: Identity = Depends(current_identity)):
+        return identity.__dict__
+
+    @app.post("/api/users", status_code=status.HTTP_201_CREATED)
+    def create_user(
+        body: UserCreate,
+        _: Identity = Depends(require_roles("admin")),
+        db: Session = Depends(get_session),
+    ):
+        if body.customer_id is not None and db.get(Customer, body.customer_id) is None:
+            raise HTTPException(404, "customer not found")
+        if body.role == "customer" and body.customer_id is None:
+            raise HTTPException(400, "customer account requires customer_id")
+        if body.role != "customer" and body.customer_id is not None:
+            raise HTTPException(400, "only customer accounts bind to a customer")
+        user = User(
+            username=body.username,
+            password_hash=hash_password(body.password),
+            role=body.role,
+            customer_id=body.customer_id,
+        )
+        db.add(user)
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(409, "username already exists") from None
+        db.refresh(user)
+        return {
+            "id": user.id,
+            "username": user.username,
+            "role": user.role,
+            "customer_id": user.customer_id,
+        }
+
+    @app.post(
+        "/api/customers",
+        status_code=status.HTTP_201_CREATED,
+        dependencies=[Depends(require_roles("admin"))],
+    )
+    def create_customer(body: CustomerCreate, db: Session = Depends(get_session)):
+        customer = Customer(name=body.name)
+        db.add(customer)
+        db.commit()
+        db.refresh(customer)
+        return {"id": customer.id, "name": customer.name}
+
+    @app.post(
+        "/api/sites",
+        status_code=status.HTTP_201_CREATED,
+        dependencies=[Depends(require_roles("admin", "dispatcher"))],
+    )
+    def create_site(
+        body: SiteCreate,
+        identity: Identity = Depends(current_identity),
+        db: Session = Depends(get_session),
+    ):
+        require_customer_access(identity, body.customer_id)
+        if db.get(Customer, body.customer_id) is None:
+            raise HTTPException(404, "customer not found")
+        site = Site(**body.model_dump())
+        db.add(site)
+        db.commit()
+        db.refresh(site)
+        return {"id": site.id, "customer_id": site.customer_id, "name": site.name}
+
+    @app.post(
+        "/api/plants",
+        status_code=status.HTTP_201_CREATED,
+        dependencies=[Depends(require_roles("admin", "dispatcher"))],
+    )
+    def create_plant(
+        body: PlantCreate,
+        identity: Identity = Depends(current_identity),
+        db: Session = Depends(get_session),
+    ):
+        site = db.get(Site, body.site_id)
+        if site is None:
+            raise HTTPException(404, "site not found")
+        require_customer_access(identity, site.customer_id)
+        plant = Plant(**body.model_dump())
+        db.add(plant)
+        db.commit()
+        db.refresh(plant)
+        return {"id": plant.id, "site_id": plant.site_id, "species": plant.species}
+
+    @app.get(
+        "/api/customers",
+        dependencies=[Depends(require_roles("admin", "dispatcher"))],
+    )
+    def list_customers(
+        identity: Identity = Depends(current_identity),
+        db: Session = Depends(get_session),
+    ):
+        query = select(Customer).order_by(Customer.id)
+        if identity.role == "dispatcher":
+            query = query.join(Site, Site.customer_id == Customer.id).distinct()
+        return [
+            {"id": customer.id, "name": customer.name}
+            for customer in db.scalars(query).all()
+        ]
+
+    @app.get(
+        "/api/sites",
+        dependencies=[Depends(require_roles("admin", "dispatcher", "customer"))],
+    )
+    def list_sites(
+        identity: Identity = Depends(current_identity),
+        db: Session = Depends(get_session),
+    ):
+        query = select(Site).order_by(Site.id)
+        if identity.role == "customer":
+            query = query.where(Site.customer_id == identity.customer_id)
+        return [
+            {
+                "id": site.id,
+                "customer_id": site.customer_id,
+                "name": site.name,
+                "assignee_id": site.assignee_id,
+            }
+            for site in db.scalars(query).all()
+        ]
+
+    @app.get(
+        "/api/plants",
+        dependencies=[
+            Depends(require_roles("admin", "dispatcher", "worker", "customer"))
+        ],
+    )
+    def list_plants(
+        identity: Identity = Depends(current_identity),
+        db: Session = Depends(get_session),
+    ):
+        query = select(Plant).order_by(Plant.id)
+        if identity.role == "customer":
+            query = query.join(Site, Site.id == Plant.site_id).where(
+                Site.customer_id == identity.customer_id
+            )
+        elif identity.role == "worker":
+            query = query.join(Site, Site.id == Plant.site_id).where(
+                Site.assignee_id == identity.id
+            )
+        return [
+            {
+                "id": plant.id,
+                "site_id": plant.site_id,
+                "species": plant.species,
+                "quantity": plant.quantity,
+            }
+            for plant in db.scalars(query).all()
+        ]
+
+    @app.post(
+        "/api/plans",
+        status_code=status.HTTP_201_CREATED,
+        dependencies=[Depends(require_roles("admin", "dispatcher"))],
+    )
+    def create_plan(
+        body: PlanCreate,
+        db: Session = Depends(get_session),
+    ):
+        plan = MaintenancePlan(**body.model_dump())
+        db.add(plan)
+        db.commit()
+        db.refresh(plan)
+        return {"id": plan.id, "species": plan.species, "operation": plan.operation}
+
+    @app.get(
+        "/api/plans",
+        dependencies=[Depends(require_roles("admin", "dispatcher"))],
+    )
+    def list_plans(db: Session = Depends(get_session)):
+        plans = db.scalars(select(MaintenancePlan).order_by(MaintenancePlan.id)).all()
+        return [
+            {
+                "id": plan.id,
+                "species": plan.species,
+                "operation": plan.operation,
+                "cycle_days": plan.cycle_days,
+                "effective_from": plan.effective_from.isoformat(),
+                "active": plan.active,
+            }
+            for plan in plans
+        ]
+
+    @app.post(
+        "/api/plans/{plan_id}/apply",
+        status_code=status.HTTP_201_CREATED,
+        dependencies=[Depends(require_roles("admin", "dispatcher"))],
+    )
+    def apply_plan(
+        plan_id: int,
+        body: PlanApply,
+        db: Session = Depends(get_session),
+    ):
+        plan = db.get(MaintenancePlan, plan_id)
+        if plan is None:
+            raise HTTPException(404, "plan not found")
+        plant = db.get(Plant, body.plant_id)
+        if plant is None:
+            raise HTTPException(404, "plant not found")
+        if plant.species != plan.species:
+            raise HTTPException(409, "plant species does not match plan")
+        assignee = db.get(User, body.assignee_id)
+        if assignee is None or assignee.role != "worker" or not assignee.active:
+            raise HTTPException(400, "assignee must be an active worker")
+        if body.start_date < plan.effective_from:
+            raise HTTPException(400, "start_date is before plan effective date")
+        item = PlanItem(
+            plan_id=plan.id,
+            plant_id=plant.id,
+            assignee_id=assignee.id,
+            next_date=body.start_date,
+        )
+        db.add(item)
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(409, "plan already applied to this plant") from None
+        db.refresh(item)
+        return {"id": item.id, "next_date": item.next_date.isoformat()}
+
+    @app.post(
+        "/api/tasks/generate",
+        dependencies=[Depends(require_roles("admin", "dispatcher"))],
+    )
+    def generate_tasks(
+        body: TaskGenerate,
+        db: Session = Depends(get_session),
+    ):
+        target = body.target_date or datetime.now(timezone.utc).date()
+        created, advanced = generate_due_tasks(db, target)
+        return {
+            "target_date": target.isoformat(),
+            "created": created,
+            "advanced": advanced,
+        }
+
+    @app.get(
+        "/api/tasks",
+        dependencies=[
+            Depends(require_roles("admin", "dispatcher", "worker", "customer"))
+        ],
+    )
+    def list_tasks(
+        identity: Identity = Depends(current_identity),
+        db: Session = Depends(get_session),
+    ):
+        query = select(MaintenanceTask).order_by(
+            MaintenanceTask.plan_date, MaintenanceTask.id
+        )
+        if identity.role == "worker":
+            query = query.where(MaintenanceTask.assignee_id == identity.id)
+        elif identity.role == "customer":
+            query = (
+                query.join(Plant, Plant.id == MaintenanceTask.plant_id)
+                .join(Site, Site.id == Plant.site_id)
+                .where(Site.customer_id == identity.customer_id)
+            )
+        return [
+            {
+                "id": task.id,
+                "plant_id": task.plant_id,
+                "plan_date": task.plan_date.isoformat(),
+                "assignee_id": task.assignee_id,
+                "operation": task.operation,
+                "status": task.status,
+            }
+            for task in db.scalars(query).all()
+        ]
+
+    @app.put(
+        "/api/tasks/{task_id}/dispatch",
+        dependencies=[Depends(require_roles("admin", "dispatcher"))],
+    )
+    def dispatch_task(
+        task_id: int,
+        body: TaskDispatch,
+        identity: Identity = Depends(require_roles("admin", "dispatcher")),
+        db: Session = Depends(get_session),
+    ):
+        task = db.get(MaintenanceTask, task_id)
+        if task is None:
+            raise HTTPException(404, "task not found")
+        if task.status != "pending":
+            raise HTTPException(409, "only pending tasks can be reassigned")
+        assignee = db.get(User, body.assignee_id)
+        if assignee is None or assignee.role != "worker" or not assignee.active:
+            raise HTTPException(400, "assignee must be an active worker")
+        previous = task.assignee_id
+        task.assignee_id = assignee.id
+        db.add(
+            TaskAssignmentLog(
+                task_id=task.id,
+                from_user_id=previous,
+                to_user_id=assignee.id,
+                changed_by=identity.id,
+            )
+        )
+        db.commit()
+        return {
+            "id": task.id,
+            "assignee_id": task.assignee_id,
+            "previous_assignee_id": previous,
+        }
+
+    @app.post(
+        "/api/work-orders",
+        status_code=status.HTTP_201_CREATED,
+        dependencies=[Depends(require_roles("worker"))],
+    )
+    def submit_order(
+        body: WorkOrderCreate,
+        identity: Identity = Depends(current_identity),
+        db: Session = Depends(get_session),
+    ):
+        task = db.get(MaintenanceTask, body.task_id)
+        if task is None:
+            raise HTTPException(404, "task not found")
+        if task.assignee_id != identity.id:
+            raise HTTPException(403, "task is not assigned to you")
+        if task.status != "pending":
+            raise HTTPException(409, "task is not pending")
+        order = WorkOrder(
+            **body.model_dump(exclude={"work_time", "worker_id"}),
+            worker_id=identity.id,
+            work_time=body.work_time.isoformat(),
+        )
+        task.status = "submitted"
+        db.add(order)
+        db.flush()
+        evidence = create_evidence(db, ledger, "WORK_ORDER", order.id, order_payload(order))
+        db.commit()
+        return {
+            "id": order.id,
+            "status": order.status,
+            "evidence_id": evidence.id,
+            "tx_hash": evidence.tx_hash,
+        }
+
+    @app.post(
+        "/api/work-orders/{order_id}/accept",
+        dependencies=[Depends(require_roles("admin", "dispatcher"))],
+    )
+    def accept_order(
+        order_id: int,
+        body: AcceptanceCreate,
+        identity: Identity = Depends(require_roles("admin", "dispatcher")),
+        db: Session = Depends(get_session),
+    ):
+        order = db.get(WorkOrder, order_id)
+        if order is None:
+            raise HTTPException(404, "work order not found")
+        if order.status != "submitted":
+            raise HTTPException(409, "work order already reviewed")
+        acceptance = Acceptance(
+            order_id=order.id,
+            **body.model_dump(exclude={"checker_id"}),
+            checker_id=identity.id,
+            check_time=datetime.now(timezone.utc).isoformat(),
+        )
+        order.status = body.result
+        task = db.get(MaintenanceTask, order.task_id)
+        task.status = "completed" if body.result == "passed" else "rejected"
+        db.add(acceptance)
+        db.flush()
+        evidence = create_evidence(
+            db,
+            ledger,
+            "ACCEPTANCE",
+            acceptance.id,
+            acceptance_payload(acceptance),
+        )
+        db.commit()
+        return {
+            "id": acceptance.id,
+            "result": acceptance.result,
+            "evidence_id": evidence.id,
+            "tx_hash": evidence.tx_hash,
+        }
+
+    @app.get(
+        "/api/evidence/{biz_type}/{biz_id}",
+        dependencies=[
+            Depends(require_roles("admin", "dispatcher", "worker", "customer"))
+        ],
+    )
+    def get_evidence(
+        biz_type: str,
+        biz_id: int,
+        identity: Identity = Depends(current_identity),
+        db: Session = Depends(get_session),
+    ):
+        evidence = db.scalar(
+            select(Evidence).where(
+                Evidence.biz_type == biz_type,
+                Evidence.biz_id == biz_id,
+            )
+        )
+        if evidence is None:
+            raise HTTPException(404, "evidence not found")
+        if identity.role == "customer":
+            if biz_type != "WORK_ORDER":
+                raise HTTPException(403, "customer cannot inspect this evidence")
+            order = db.get(WorkOrder, biz_id)
+            task = db.get(MaintenanceTask, order.task_id) if order else None
+            plant = db.get(Plant, task.plant_id) if task else None
+            site = db.get(Site, plant.site_id) if plant else None
+            if site is None:
+                raise HTTPException(404, "work order not found")
+            require_customer_access(identity, site.customer_id)
+        return {
+            "biz_type": evidence.biz_type,
+            "biz_id": evidence.biz_id,
+            "data_hash": evidence.data_hash,
+            "tx_hash": evidence.tx_hash,
+            "block_number": evidence.block_number,
+        }
+
+    @app.post(
+        "/api/evidence/{biz_type}/{biz_id}/verify",
+        dependencies=[
+            Depends(require_roles("admin", "dispatcher", "worker", "customer"))
+        ],
+    )
+    def verify_evidence(
+        biz_type: str,
+        biz_id: int,
+        identity: Identity = Depends(
+            require_roles("admin", "dispatcher", "worker", "customer")
+        ),
+        db: Session = Depends(get_session),
+    ) -> VerifyResponse:
+        evidence = db.scalar(
+            select(Evidence).where(
+                Evidence.biz_type == biz_type,
+                Evidence.biz_id == biz_id,
+            )
+        )
+        if evidence is None:
+            raise HTTPException(404, "evidence not found")
+        if identity.role == "customer":
+            if biz_type != "WORK_ORDER":
+                raise HTTPException(403, "customer cannot verify this evidence")
+            order = db.get(WorkOrder, biz_id)
+            task = db.get(MaintenanceTask, order.task_id) if order else None
+            plant = db.get(Plant, task.plant_id) if task else None
+            site = db.get(Site, plant.site_id) if plant else None
+            if site is None:
+                raise HTTPException(404, "work order not found")
+            require_customer_access(identity, site.customer_id)
+        if biz_type == "WORK_ORDER":
+            record = db.get(WorkOrder, biz_id)
+            if record is None:
+                raise HTTPException(404, "work order not found")
+            payload = order_payload(record)
+        elif biz_type == "ACCEPTANCE":
+            record = db.get(Acceptance, biz_id)
+            if record is None:
+                raise HTTPException(404, "acceptance not found")
+            payload = acceptance_payload(record)
+        else:
+            raise HTTPException(400, "unsupported evidence type")
+        from .evidence import canonical_hash
+        import json
+
+        frozen_payload = json.loads(evidence.payload_json)
+        # A status transition is a new lifecycle event. Verify the immutable
+        # fields captured when the evidence was created; the mutable status
+        # is evidenced separately by the acceptance record.
+        current_payload = dict(payload)
+        if "status" in frozen_payload:
+            current_payload["status"] = frozen_payload["status"]
+        current_hash = canonical_hash(current_payload)
+        chain_hash = ledger.read_hash(biz_type, biz_id)
+        if getattr(ledger, "requires_remote_hash", True):
+            chain_ok = chain_hash == evidence.data_hash
+        else:
+            chain_ok = True
+        consistent = (
+            current_hash
+            == canonical_hash(frozen_payload)
+            == evidence.data_hash
+            and chain_ok
+        )
+        return VerifyResponse(
+            consistent=consistent,
+            expected_hash=evidence.data_hash,
+            actual_hash=current_hash,
+        )
+
+    if enable_test_routes:
+        @app.put(
+            "/api/_test/work-orders/{order_id}/remark",
+            dependencies=[Depends(require_roles("admin"))],
+        )
+        def mutate_remark(
+            order_id: int,
+            remark: str,
+            db: Session = Depends(get_session),
+        ):
+            order = db.get(WorkOrder, order_id)
+            if order is None:
+                raise HTTPException(404, "work order not found")
+            order.remark = remark
+            db.commit()
+            return {"id": order.id, "remark": order.remark}
+
+    return app
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run("app.main:create_app", factory=True, reload=True)
+

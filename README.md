@@ -1,0 +1,94 @@
+# 植物养护管理系统最小后端
+
+当前版本实现普通二本单人毕设最核心的一条闭环：
+
+```text
+登录 -> 客户 -> 点位 -> 植株 -> 养护方案 -> 周期任务 -> 作业工单 -> 验收 -> 摘要存证 -> 校验
+```
+
+存证后端通过 `EvidenceBackend` 协议抽象。默认使用本地账本，测试中可稳定演示
+“修改业务记录后，哈希校验返回不一致”。FISCO BCOS 适配器尚未接入，因此本项目
+不声称已经完成链上部署。
+
+## 运行
+
+```powershell
+cd C:\Users\李嘉轩\Desktop\毕业设计\代码\plant-care
+$env:PLANT_CARE_JWT_SECRET = "请替换为至少32字符的随机密钥"
+python -m uvicorn "app.main:create_app" --factory --reload
+```
+
+打开 <http://127.0.0.1:8000/docs> 查看接口。
+
+首次启动只有数据库结构，没有管理员账号。请使用初始化脚本创建管理员，避免把
+演示密码硬编码进源码：
+
+```powershell
+$env:PLANT_CARE_ADMIN_PASSWORD = "请替换为至少8字符的密码"
+python -m app.init_admin
+```
+
+本机开发库 `plant_care.db` 已经初始化了 `admin`。登录密码在 `.env` 的
+`PLANT_CARE_ADMIN_PASSWORD` 里；改密码后需要重新初始化开发库或另写改密脚本。
+
+每日任务由应用生命周期中的异步循环调用同一生成服务。首次启动后立即执行一次，
+之后每 24 小时扫描一次。接口 `/api/tasks/generate` 供测试和演示手动触发。
+
+## VS Code
+
+1. 用 VS Code 打开文件夹 `C:\Users\李嘉轩\Desktop\毕业设计\代码\plant-care`。
+2. 按 `Ctrl+Shift+P`，执行 `Python: Select Interpreter`，选择
+   `.venv\Scripts\python.exe`。`.vscode/settings.json` 已默认指向它。
+3. 按 `F5`，选择 `FastAPI: create_app`，打开 <http://127.0.0.1:8000/docs>。
+4. 左侧 Testing 面板可以直接运行 pytest；也可以在终端执行
+   `.\.venv\Scripts\python.exe -m pytest -q`。
+5. `.vscode/tasks.json` 提供 `pytest` 和 `uvicorn --reload` 两个任务。
+
+`.env` 已被 `.gitignore` 排除，里面放本机 SQLite 地址、随机 JWT 密钥和初始管理员
+密码。`launch.json` 会通过 `envFile` 读取它。新机器从 `.env.example` 复制一份再改。
+
+## 环境
+
+- 项目 `.venv` 使用 Python 3.12.14；全局 Python 3.14 不再是项目默认解释器。
+- 已安装 FastAPI、SQLAlchemy、Pydantic、Uvicorn、pytest、PyMySQL 和 Alembic。
+  APScheduler、Chroma、BGE、Jieba、rank_bm25 和 FISCO SDK 尚未安装。
+- 依赖锁定在 `requirements-lock.txt`；`pyproject.toml` 保留版本范围。
+- MySQL 8 是目标数据库；当前开发和测试默认使用 SQLite。
+- 生产环境必须设置 `PLANT_CARE_JWT_SECRET`。设置 `PLANT_CARE_ENV=production`
+  且缺少密钥时，应用会拒绝启动。
+- `/api/_test` 下的篡改演示路由默认关闭；只有测试显式传入
+  `enable_test_routes=True` 时才注册。公开 OpenAPI 路径为 16 条。
+
+## 测试
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+当前 11 个测试全部通过，覆盖：
+
+- 登录、JWT 篡改与过期、加盐密码哈希和四类角色。
+- 客户、点位、植株、养护方案、任务生成、工单、验收和存证校验。
+- 同一方案项和计划日期重复生成时只产生一条任务。
+- 调度员改派后，原养护人员看不到任务，新养护人员可以看到。
+- 缺失父对象、重复提交和未知存证类型。
+- 退回验收后写入验收存证。
+- 修改工单备注后，哈希校验返回不一致。
+- 客户 A 不能读取客户 B 的存证。
+- 养护人员不能提交指派给其他养护人员的任务。
+
+## 当前边界
+
+- 当前只有后端 API，尚未实现 Vue 三端页面。
+- 当前只有本地账本，尚未部署 FISCO BCOS。
+- 当前已实现 JWT 登录、四类角色和客户数据隔离。
+- 当前没有登录失败锁定、登出令牌失效、照片上传、逾期作废、RAG、结算和完整统计。
+- 当前用应用内异步循环完成每日生成，尚未接 APScheduler 或分布式调度。
+- 本地账本只能证明快照生成后是否被改动，不能证明照片、定位和现场事实本身真实。
+- 上述未完成功能按需求和执行规划继续实现，不能写成已经交付。
+
+## 下一步
+
+实现照片元数据和 SHA-256、退回后的补做任务、逾期标记。完整顺序见
+`docs/下一步执行清单.md`。
+
