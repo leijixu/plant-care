@@ -31,6 +31,11 @@ class PlantCreate(BaseModel):
     site_id: int
     species: str = Field(min_length=1, max_length=100)
     quantity: int = Field(gt=0)
+    status: str = Field(default="alive", pattern="^(alive|dead|removed)$")
+
+
+class PlantStatusUpdate(BaseModel):
+    status: str = Field(pattern="^(alive|dead|removed)$")
 
 
 class PlanCreate(BaseModel):

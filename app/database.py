@@ -42,6 +42,12 @@ def ensure_schema(engine) -> None:
         "rework_of_task_id",
         "ALTER TABLE maintenance_task ADD COLUMN rework_of_task_id INT NULL",
     )
+    _add_missing_column(
+        engine,
+        "plant",
+        "status",
+        "ALTER TABLE plant ADD COLUMN status VARCHAR(20) NOT NULL DEFAULT 'alive'",
+    )
 
 
 def session_dependency(factory: sessionmaker[Session]) -> Generator[Session, None, None]:

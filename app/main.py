@@ -66,6 +66,7 @@ from .schemas import (
     PlanApply,
     PlanCreate,
     PlantCreate,
+    PlantStatusUpdate,
     SiteCreate,
     TaskDispatch,
     TaskGenerate,
@@ -305,7 +306,12 @@ def create_app(
         db.add(plant)
         db.commit()
         db.refresh(plant)
-        return {"id": plant.id, "site_id": plant.site_id, "species": plant.species}
+        return {
+            "id": plant.id,
+            "site_id": plant.site_id,
+            "species": plant.species,
+            "status": plant.status,
+        }
 
     @app.get(
         "/api/customers",
@@ -369,9 +375,31 @@ def create_app(
                 "site_id": plant.site_id,
                 "species": plant.species,
                 "quantity": plant.quantity,
+                "status": plant.status,
             }
             for plant in db.scalars(query).all()
         ]
+
+    @app.put(
+        "/api/plants/{plant_id}/status",
+        dependencies=[Depends(require_roles("admin", "dispatcher"))],
+    )
+    def update_plant_status(
+        plant_id: int,
+        body: PlantStatusUpdate,
+        identity: Identity = Depends(current_identity),
+        db: Session = Depends(get_session),
+    ):
+        plant = db.get(Plant, plant_id)
+        if plant is None:
+            raise HTTPException(404, "plant not found")
+        site = db.get(Site, plant.site_id)
+        if site is None:
+            raise HTTPException(404, "site not found")
+        require_customer_access(identity, site.customer_id)
+        plant.status = body.status
+        db.commit()
+        return {"id": plant.id, "status": plant.status}
 
     @app.post(
         "/api/plans",
@@ -541,6 +569,114 @@ def create_app(
             }
             for order in db.scalars(query).all()
         ]
+
+    @app.get(
+        "/api/statistics/summary",
+        dependencies=[
+            Depends(require_roles("admin", "dispatcher", "customer"))
+        ],
+    )
+    def statistics_summary(
+        identity: Identity = Depends(current_identity),
+        db: Session = Depends(get_session),
+    ):
+        customer_id = identity.customer_id if identity.role == "customer" else None
+        if identity.role == "customer":
+            customer_count = 1 if customer_id is not None else 0
+            site_count = (
+                db.scalar(
+                    select(func.count())
+                    .select_from(Site)
+                    .where(Site.customer_id == customer_id)
+                )
+                or 0
+            )
+            plant_total = (
+                db.scalar(
+                    select(func.coalesce(func.sum(Plant.quantity), 0))
+                    .join(Site, Site.id == Plant.site_id)
+                    .where(Site.customer_id == customer_id)
+                )
+                or 0
+            )
+            plant_alive = (
+                db.scalar(
+                    select(func.coalesce(func.sum(Plant.quantity), 0))
+                    .join(Site, Site.id == Plant.site_id)
+                    .where(
+                        Site.customer_id == customer_id,
+                        Plant.status == "alive",
+                    )
+                )
+                or 0
+            )
+            task_total = (
+                db.scalar(
+                    select(func.count())
+                    .select_from(MaintenanceTask)
+                    .join(Plant, Plant.id == MaintenanceTask.plant_id)
+                    .join(Site, Site.id == Plant.site_id)
+                    .where(Site.customer_id == customer_id)
+                )
+                or 0
+            )
+            task_completed = (
+                db.scalar(
+                    select(func.count())
+                    .select_from(MaintenanceTask)
+                    .join(Plant, Plant.id == MaintenanceTask.plant_id)
+                    .join(Site, Site.id == Plant.site_id)
+                    .where(
+                        Site.customer_id == customer_id,
+                        MaintenanceTask.status == "completed",
+                    )
+                )
+                or 0
+            )
+        else:
+            customer_count = (
+                db.scalar(select(func.count()).select_from(Customer)) or 0
+            )
+            site_count = db.scalar(select(func.count()).select_from(Site)) or 0
+            plant_total = (
+                db.scalar(
+                    select(func.coalesce(func.sum(Plant.quantity), 0))
+                )
+                or 0
+            )
+            plant_alive = (
+                db.scalar(
+                    select(func.coalesce(func.sum(Plant.quantity), 0)).where(
+                        Plant.status == "alive"
+                    )
+                )
+                or 0
+            )
+            task_total = (
+                db.scalar(select(func.count()).select_from(MaintenanceTask)) or 0
+            )
+            task_completed = (
+                db.scalar(
+                    select(func.count())
+                    .select_from(MaintenanceTask)
+                    .where(MaintenanceTask.status == "completed")
+                )
+                or 0
+            )
+
+        def percent(part: int, total: int) -> float:
+            return round(part / total * 100, 2) if total else 0.0
+
+        return {
+            "customer_count": int(customer_count),
+            "site_count": int(site_count),
+            "task_completion_rate": percent(int(task_completed), int(task_total)),
+            "plant_survival_rate": percent(int(plant_alive), int(plant_total)),
+            "task_total": int(task_total),
+            "task_completed": int(task_completed),
+            "plant_total": int(plant_total),
+            "plant_alive": int(plant_alive),
+        }
 
     @app.put(
         "/api/tasks/{task_id}/dispatch",

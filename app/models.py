@@ -48,6 +48,7 @@ class Plant(Base):
     site_id: Mapped[int] = mapped_column(ForeignKey("site.id"), index=True)
     species: Mapped[str] = mapped_column(String(100))
     quantity: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(20), default="alive")
 
 
 class MaintenancePlan(Base):
