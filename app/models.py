@@ -96,6 +96,9 @@ class MaintenanceTask(Base):
     assignee_id: Mapped[int] = mapped_column(Integer)
     operation: Mapped[str] = mapped_column(String(30), default="养护")
     status: Mapped[str] = mapped_column(String(20), default="pending")
+    rework_of_task_id: Mapped[int | None] = mapped_column(
+        ForeignKey("maintenance_task.id"), nullable=True, index=True
+    )
 
 
 class WorkOrder(Base):

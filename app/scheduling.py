@@ -2,10 +2,55 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from .models import MaintenancePlan, MaintenanceTask, PlanItem, Plant
+
+
+def mark_overdue_tasks(db: Session, target_date: date) -> int:
+    result = db.execute(
+        update(MaintenanceTask)
+        .where(
+            MaintenanceTask.status == "pending",
+            MaintenanceTask.plan_date < target_date,
+        )
+        .values(status="overdue")
+    )
+    db.commit()
+    return int(result.rowcount or 0)
+
+
+def create_rework_task(
+    db: Session, task: MaintenanceTask, today: date
+) -> MaintenanceTask:
+    candidate = max(today, task.plan_date + timedelta(days=1))
+    for _ in range(30):
+        existing = db.scalar(
+            select(MaintenanceTask).where(
+                MaintenanceTask.plan_item_id == task.plan_item_id,
+                MaintenanceTask.plant_id == task.plant_id,
+                MaintenanceTask.plan_date == candidate,
+            )
+        )
+        if existing is None:
+            break
+        candidate += timedelta(days=1)
+    else:
+        raise ValueError("no free rework date within 30 days")
+
+    rework = MaintenanceTask(
+        plan_item_id=task.plan_item_id,
+        plant_id=task.plant_id,
+        plan_date=candidate,
+        assignee_id=task.assignee_id,
+        operation=task.operation,
+        status="pending",
+        rework_of_task_id=task.id,
+    )
+    db.add(rework)
+    db.flush()
+    return rework
 
 
 def generate_due_tasks(db: Session, target_date: date) -> tuple[int, int]:

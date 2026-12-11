@@ -24,7 +24,7 @@ from .auth import (
 from .database import (
     Base,
     build_database,
-    ensure_evidence_photo_hash,
+    ensure_schema,
     session_dependency,
 )
 from .evidence import (
@@ -73,7 +73,11 @@ from .schemas import (
     VerifyResponse,
     WorkOrderCreate,
 )
-from .scheduling import generate_due_tasks
+from .scheduling import (
+    create_rework_task,
+    generate_due_tasks,
+    mark_overdue_tasks,
+)
 from .runner import install_scheduler
 
 
@@ -191,7 +195,7 @@ def create_app(
         yield from session_dependency(factory)
 
     Base.metadata.create_all(engine)
-    ensure_evidence_photo_hash(engine)
+    ensure_schema(engine)
 
     @app.get("/api/health")
     def health() -> dict[str, str]:
@@ -456,6 +460,17 @@ def create_app(
             "advanced": advanced,
         }
 
+    @app.post(
+        "/api/tasks/overdue",
+        dependencies=[Depends(require_roles("admin", "dispatcher"))],
+    )
+    def mark_overdue(
+        db: Session = Depends(get_session),
+    ):
+        today = datetime.now(timezone.utc).date()
+        marked = mark_overdue_tasks(db, today)
+        return {"target_date": today.isoformat(), "marked": marked}
+
     @app.get(
         "/api/tasks",
         dependencies=[
@@ -485,8 +500,46 @@ def create_app(
                 "assignee_id": task.assignee_id,
                 "operation": task.operation,
                 "status": task.status,
+                "rework_of_task_id": task.rework_of_task_id,
             }
             for task in db.scalars(query).all()
+        ]
+
+    @app.get(
+        "/api/work-orders",
+        dependencies=[
+            Depends(require_roles("admin", "dispatcher", "worker", "customer"))
+        ],
+    )
+    def list_work_orders(
+        identity: Identity = Depends(current_identity),
+        db: Session = Depends(get_session),
+    ):
+        query = select(WorkOrder).order_by(WorkOrder.id.desc())
+        if identity.role == "worker":
+            query = query.where(WorkOrder.worker_id == identity.id)
+        elif identity.role == "customer":
+            query = (
+                query.join(
+                    MaintenanceTask,
+                    MaintenanceTask.id == WorkOrder.task_id,
+                )
+                .join(Plant, Plant.id == MaintenanceTask.plant_id)
+                .join(Site, Site.id == Plant.site_id)
+                .where(Site.customer_id == identity.customer_id)
+            )
+        return [
+            {
+                "id": order.id,
+                "task_id": order.task_id,
+                "worker_id": order.worker_id,
+                "work_time": order.work_time,
+                "operation": order.operation,
+                "dosage": order.dosage,
+                "remark": order.remark,
+                "status": order.status,
+            }
+            for order in db.scalars(query).all()
         ]
 
     @app.put(
@@ -502,8 +555,8 @@ def create_app(
         task = db.get(MaintenanceTask, task_id)
         if task is None:
             raise HTTPException(404, "task not found")
-        if task.status != "pending":
-            raise HTTPException(409, "only pending tasks can be reassigned")
+        if task.status not in {"pending", "overdue"}:
+            raise HTTPException(409, "only pending or overdue tasks can be reassigned")
         assignee = db.get(User, body.assignee_id)
         if assignee is None or assignee.role != "worker" or not assignee.active:
             raise HTTPException(400, "assignee must be an active worker")
@@ -539,8 +592,8 @@ def create_app(
             raise HTTPException(404, "task not found")
         if task.assignee_id != identity.id:
             raise HTTPException(403, "task is not assigned to you")
-        if task.status != "pending":
-            raise HTTPException(409, "task is not pending")
+        if task.status not in {"pending", "overdue"}:
+            raise HTTPException(409, "task is not pending or overdue")
         order = WorkOrder(
             **body.model_dump(exclude={"work_time", "worker_id"}),
             worker_id=identity.id,
@@ -748,9 +801,23 @@ def create_app(
         )
         order.status = body.result
         task = db.get(MaintenanceTask, order.task_id)
-        task.status = "completed" if body.result == "passed" else "rejected"
+        if task is None:
+            raise HTTPException(404, "task not found")
+        rework = None
+        if body.result == "passed":
+            task.status = "completed"
+        else:
+            task.status = "rejected"
         db.add(acceptance)
         db.flush()
+        if body.result == "rejected":
+            try:
+                rework = create_rework_task(
+                    db, task, datetime.now(timezone.utc).date()
+                )
+            except ValueError:
+                db.rollback()
+                raise HTTPException(409, "no free rework date within 30 days") from None
         evidence = create_evidence(
             db,
             ledger,
@@ -764,6 +831,10 @@ def create_app(
             "result": acceptance.result,
             "evidence_id": evidence.id,
             "tx_hash": evidence.tx_hash,
+            "rework_task_id": rework.id if rework is not None else None,
+            "rework_plan_date": (
+                rework.plan_date.isoformat() if rework is not None else None
+            ),
         }
 
     @app.get(

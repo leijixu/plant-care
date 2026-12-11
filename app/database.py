@@ -16,23 +16,32 @@ def build_database(url: str):
     return engine, sessionmaker(bind=engine, expire_on_commit=False)
 
 
-def ensure_evidence_photo_hash(engine) -> None:
-    """Add the nullable photo_hash column to pre-existing evidence tables.
-
-    This is a temporary compatibility shim until Alembic migrations are wired
-    into the project. New databases get the column from create_all().
-    """
-
+def _add_missing_column(engine, table: str, column: str, ddl: str) -> None:
     inspector = inspect(engine)
-    if "evidence" not in inspector.get_table_names():
+    if table not in inspector.get_table_names():
         return
-    columns = {column["name"] for column in inspector.get_columns("evidence")}
-    if "photo_hash" in columns:
+    columns = {item["name"] for item in inspector.get_columns(table)}
+    if column in columns:
         return
     with engine.begin() as connection:
-        connection.execute(
-            text("ALTER TABLE evidence ADD COLUMN photo_hash VARCHAR(64) NULL")
-        )
+        connection.execute(text(ddl))
+
+
+def ensure_schema(engine) -> None:
+    """Temporary compatibility shim until Alembic migrations are wired in."""
+
+    _add_missing_column(
+        engine,
+        "evidence",
+        "photo_hash",
+        "ALTER TABLE evidence ADD COLUMN photo_hash VARCHAR(64) NULL",
+    )
+    _add_missing_column(
+        engine,
+        "maintenance_task",
+        "rework_of_task_id",
+        "ALTER TABLE maintenance_task ADD COLUMN rework_of_task_id INT NULL",
+    )
 
 
 def session_dependency(factory: sessionmaker[Session]) -> Generator[Session, None, None]:

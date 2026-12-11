@@ -8,7 +8,7 @@ import logging
 
 from fastapi import FastAPI
 
-from .scheduling import generate_due_tasks
+from .scheduling import generate_due_tasks, mark_overdue_tasks
 
 
 logger = logging.getLogger(__name__)
@@ -19,10 +19,15 @@ async def generation_loop(app: FastAPI) -> None:
     while True:
         try:
             with app.state.session_factory() as db:
-                created, advanced = generate_due_tasks(
-                    db, datetime.now(timezone.utc).date()
-                )
-            logger.info("daily task generation: created=%s advanced=%s", created, advanced)
+                today = datetime.now(timezone.utc).date()
+                created, advanced = generate_due_tasks(db, today)
+                overdue = mark_overdue_tasks(db, today)
+            logger.info(
+                "daily task generation: created=%s advanced=%s overdue=%s",
+                created,
+                advanced,
+                overdue,
+            )
         except Exception:
             logger.exception("daily task generation failed")
         await asyncio.sleep(GENERATION_INTERVAL_SECONDS)
