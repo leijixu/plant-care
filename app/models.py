@@ -1,8 +1,18 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
+from decimal import Decimal
 
-from sqlalchemy import Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    Date,
+    DateTime,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .database import Base
@@ -49,6 +59,25 @@ class Plant(Base):
     species: Mapped[str] = mapped_column(String(100))
     quantity: Mapped[int] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(20), default="alive")
+
+
+class PlantTransfer(Base):
+    __tablename__ = "plant_transfer"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    plant_id: Mapped[int] = mapped_column(ForeignKey("plant.id"), index=True)
+    from_site_id: Mapped[int | None] = mapped_column(
+        ForeignKey("site.id"), nullable=True, index=True
+    )
+    to_site_id: Mapped[int | None] = mapped_column(
+        ForeignKey("site.id"), nullable=True, index=True
+    )
+    transfer_type: Mapped[str] = mapped_column(String(20))
+    quantity: Mapped[int] = mapped_column(Integer)
+    reason: Mapped[str] = mapped_column(String(500), default="")
+    operator_id: Mapped[int] = mapped_column(Integer, index=True)
+    occurred_at: Mapped[str] = mapped_column(String(40))
+    photo_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class MaintenancePlan(Base):
@@ -126,6 +155,34 @@ class Acceptance(Base):
     result: Mapped[str] = mapped_column(String(20))
     comment: Mapped[str] = mapped_column(String(500))
     check_time: Mapped[str] = mapped_column(String(40))
+
+
+class Settlement(Base):
+    __tablename__ = "settlement"
+    __table_args__ = (
+        UniqueConstraint(
+            "customer_id",
+            "period_start",
+            "period_end",
+            name="uq_settlement_customer_period",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    customer_id: Mapped[int] = mapped_column(
+        ForeignKey("customer.id"), index=True
+    )
+    period_start: Mapped[date] = mapped_column(Date)
+    period_end: Mapped[date] = mapped_column(Date)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    task_count: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(20), default="draft")
+    confirmed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )
 
 
 class Evidence(Base):

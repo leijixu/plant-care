@@ -60,6 +60,16 @@ python -m app.init_admin
 - `PUT /api/plants/{plant_id}/status`：管理员/调度员把植物标记为
   `alive`、`dead` 或 `removed`；存活率按数量汇总。
 
+## 流转与结算
+
+- `POST /api/transfers`：登记进场、移场、更换、退场；移场/更换会更新植株点位，
+  退场会把植株状态改为 `removed`，并生成 `TRANSFER` 存证。
+- `GET /api/transfers`：管理员/调度员看全部，客户只看本客户植株的流转。
+- `POST /api/settlements`：按客户和周期生成结算单，自动统计期间任务数，
+  生成 `SETTLEMENT` 存证。
+- `GET /api/settlements`：管理员/调度员看全部，客户只看本客户结算单。
+- `PUT /api/settlements/{id}/confirm`：把草稿结算单确认；确认后不可重复确认。
+
 ## VS Code
 
 1. 用 VS Code 打开文件夹 `C:\Users\李嘉轩\Desktop\毕业设计\代码\plant-care`。
@@ -80,12 +90,12 @@ python -m app.init_admin
   Pillow、python-multipart 和 Alembic。
   APScheduler、Chroma、BGE、Jieba、rank_bm25 和 FISCO SDK 尚未安装。
 - 依赖锁定在 `requirements-lock.txt`；`pyproject.toml` 保留版本范围。
-- MySQL 8 主流程、照片、补做和统计 smoke 已通过（12 张表、照片校验、补做任务、
-  逾期接口、统计接口）；18 项自动化测试仍默认使用 SQLite，MySQL 边界测试待补。
+- MySQL 8 主流程、照片、补做、统计、流转和结算 smoke 已通过（14 张表）；
+  20 项自动化测试仍默认使用 SQLite，MySQL 边界测试待补。
 - 生产环境必须设置 `PLANT_CARE_JWT_SECRET`。设置 `PLANT_CARE_ENV=production`
   且缺少密钥时，应用会拒绝启动。
 - `/api/_test` 下的篡改演示路由默认关闭；只有测试显式传入
-  `enable_test_routes=True` 时才注册。公开 OpenAPI 路径为 22 条。
+  `enable_test_routes=True` 时才注册。公开 OpenAPI 路径为 25 条。
 
 ## 测试
 
@@ -93,7 +103,7 @@ python -m app.init_admin
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-当前 18 个测试全部通过，覆盖：
+当前 20 个测试全部通过，覆盖：
 
 - 登录、JWT 篡改与过期、加盐密码哈希和四类角色。
 - 客户、点位、植株、养护方案、任务生成、工单、验收和存证校验。
@@ -107,19 +117,20 @@ python -m app.init_admin
 - 照片上传、列表、鉴权下载、越权拦截、照片篡改校验和存证照片摘要。
 - 验收退回生成补做任务、逾期标记、逾期任务提交和客户工单范围。
 - 四项统计、客户统计范围、植物状态更新和存活率变化。
+- 植物流转、跨客户拦截、退场状态、结算生成/确认和两类存证篡改检测。
 
 ## 当前边界
 
 - 当前只有后端 API，尚未实现 Vue 三端页面。
 - 当前只有本地账本，尚未部署 FISCO BCOS。
 - 当前已实现 JWT 登录、四类角色和客户数据隔离。
-- 当前没有登录失败锁定、登出令牌失效、RAG、植物流转和结算。
+- 当前没有登录失败锁定、登出令牌失效、RAG 和 Vue 三端页面。
 - 当前用应用内异步循环完成每日生成，尚未接 APScheduler 或分布式调度。
 - 本地账本只能证明快照生成后是否被改动，不能证明照片、定位和现场事实本身真实。
 - 上述未完成功能按需求和执行规划继续实现，不能写成已经交付。
 
 ## 下一步
 
-补植物流转和结算模块，再进入 Vue 三端页面与 RAG。FISCO 已按时间盒封存，详见
+进入 Vue 三端页面和 RAG 双路召回。FISCO 已按时间盒封存，详见
 `docs/下一步执行清单.md`。
 

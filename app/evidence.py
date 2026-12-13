@@ -3,12 +3,13 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any, Protocol
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .models import Acceptance, Evidence, WorkOrder
+from .models import Acceptance, Evidence, PlantTransfer, Settlement, WorkOrder
 
 
 def canonical_hash(payload: dict[str, Any]) -> str:
@@ -42,6 +43,33 @@ def acceptance_payload(acceptance: Acceptance) -> dict[str, Any]:
         "result": acceptance.result,
         "comment": acceptance.comment,
         "check_time": acceptance.check_time,
+    }
+
+
+def transfer_payload(transfer: PlantTransfer) -> dict[str, Any]:
+    return {
+        "id": transfer.id,
+        "plant_id": transfer.plant_id,
+        "from_site_id": transfer.from_site_id,
+        "to_site_id": transfer.to_site_id,
+        "transfer_type": transfer.transfer_type,
+        "quantity": transfer.quantity,
+        "reason": transfer.reason,
+        "operator_id": transfer.operator_id,
+        "occurred_at": transfer.occurred_at,
+        "photo_sha256": transfer.photo_sha256,
+    }
+
+
+def settlement_payload(settlement: Settlement) -> dict[str, Any]:
+    amount = Decimal(settlement.amount).quantize(Decimal("0.01"))
+    return {
+        "id": settlement.id,
+        "customer_id": settlement.customer_id,
+        "period_start": settlement.period_start.isoformat(),
+        "period_end": settlement.period_end.isoformat(),
+        "amount": format(amount, ".2f"),
+        "task_count": settlement.task_count,
     }
 
 

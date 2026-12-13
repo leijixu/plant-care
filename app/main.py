@@ -33,6 +33,8 @@ from .evidence import (
     acceptance_payload,
     create_evidence,
     order_payload,
+    settlement_payload,
+    transfer_payload,
 )
 from .models import (
     Acceptance,
@@ -41,7 +43,9 @@ from .models import (
     MaintenancePlan,
     MaintenanceTask,
     Plant,
+    PlantTransfer,
     PlanItem,
+    Settlement,
     Site,
     TaskAssignmentLog,
     User,
@@ -68,8 +72,10 @@ from .schemas import (
     PlantCreate,
     PlantStatusUpdate,
     SiteCreate,
+    SettlementCreate,
     TaskDispatch,
     TaskGenerate,
+    TransferCreate,
     UserCreate,
     VerifyResponse,
     WorkOrderCreate,
@@ -94,6 +100,66 @@ def photo_json(photo: WorkPhoto) -> dict:
         "mime_type": photo.mime_type,
         "sha256": photo.sha256,
     }
+
+
+def transfer_json(transfer: PlantTransfer) -> dict:
+    return {
+        "id": transfer.id,
+        "plant_id": transfer.plant_id,
+        "from_site_id": transfer.from_site_id,
+        "to_site_id": transfer.to_site_id,
+        "transfer_type": transfer.transfer_type,
+        "quantity": transfer.quantity,
+        "reason": transfer.reason,
+        "operator_id": transfer.operator_id,
+        "occurred_at": transfer.occurred_at,
+        "photo_sha256": transfer.photo_sha256,
+    }
+
+
+def settlement_json(settlement: Settlement) -> dict:
+    return {
+        "id": settlement.id,
+        "customer_id": settlement.customer_id,
+        "period_start": settlement.period_start.isoformat(),
+        "period_end": settlement.period_end.isoformat(),
+        "amount": float(settlement.amount),
+        "task_count": settlement.task_count,
+        "status": settlement.status,
+        "confirmed_at": (
+            settlement.confirmed_at.isoformat()
+            if settlement.confirmed_at is not None
+            else None
+        ),
+    }
+
+
+def require_evidence_scope(
+    db: Session, identity: Identity, biz_type: str, biz_id: int
+) -> None:
+    if identity.role != "customer":
+        return
+    if biz_type == "WORK_ORDER":
+        order = db.get(WorkOrder, biz_id)
+        task = db.get(MaintenanceTask, order.task_id) if order else None
+        plant = db.get(Plant, task.plant_id) if task else None
+        site = db.get(Site, plant.site_id) if plant else None
+    elif biz_type == "TRANSFER":
+        transfer = db.get(PlantTransfer, biz_id)
+        plant = db.get(Plant, transfer.plant_id) if transfer else None
+        site = db.get(Site, plant.site_id) if plant else None
+    elif biz_type == "SETTLEMENT":
+        settlement = db.get(Settlement, biz_id)
+        site = None
+        if settlement is None:
+            raise HTTPException(404, "settlement not found")
+        require_customer_access(identity, settlement.customer_id)
+        return
+    else:
+        raise HTTPException(403, "customer cannot inspect this evidence")
+    if site is None:
+        raise HTTPException(404, "evidence scope not found")
+    require_customer_access(identity, site.customer_id)
 
 
 def order_for_identity(
@@ -400,6 +466,198 @@ def create_app(
         plant.status = body.status
         db.commit()
         return {"id": plant.id, "status": plant.status}
+
+    @app.post(
+        "/api/transfers",
+        status_code=status.HTTP_201_CREATED,
+        dependencies=[Depends(require_roles("admin", "dispatcher"))],
+    )
+    def create_transfer(
+        body: TransferCreate,
+        identity: Identity = Depends(current_identity),
+        db: Session = Depends(get_session),
+    ):
+        plant = db.get(Plant, body.plant_id)
+        if plant is None:
+            raise HTTPException(404, "plant not found")
+        if body.quantity > plant.quantity:
+            raise HTTPException(400, "quantity exceeds plant quantity")
+        current_site = db.get(Site, plant.site_id)
+        if current_site is None:
+            raise HTTPException(404, "site not found")
+
+        to_site = (
+            db.get(Site, body.to_site_id) if body.to_site_id is not None else None
+        )
+        from_site_id = (
+            body.from_site_id
+            if body.from_site_id is not None
+            else plant.site_id
+        )
+        from_site = db.get(Site, from_site_id)
+
+        if body.transfer_type == "enter":
+            if to_site is None:
+                to_site = current_site
+            from_site_id = None
+            plant.site_id = to_site.id
+            plant.status = "alive"
+        elif body.transfer_type in {"move", "replace"}:
+            if to_site is None:
+                raise HTTPException(400, "to_site_id is required")
+            if from_site is None:
+                raise HTTPException(404, "from site not found")
+            if from_site_id != plant.site_id:
+                raise HTTPException(409, "from_site_id does not match current site")
+            if from_site.customer_id != to_site.customer_id:
+                raise HTTPException(409, "cross-customer transfer is not allowed")
+            plant.site_id = to_site.id
+            plant.status = "alive"
+        else:
+            if body.to_site_id is not None:
+                raise HTTPException(400, "exit cannot have to_site_id")
+            if from_site is None:
+                raise HTTPException(404, "from site not found")
+            if from_site_id != plant.site_id:
+                raise HTTPException(409, "from_site_id does not match current site")
+            to_site = None
+            plant.status = "removed"
+
+        transfer = PlantTransfer(
+            plant_id=plant.id,
+            from_site_id=from_site_id,
+            to_site_id=to_site.id if to_site is not None else None,
+            transfer_type=body.transfer_type,
+            quantity=body.quantity,
+            reason=body.reason,
+            operator_id=identity.id,
+            occurred_at=(
+                body.occurred_at.isoformat()
+                if body.occurred_at is not None
+                else datetime.now(timezone.utc).isoformat()
+            ),
+            photo_sha256=body.photo_sha256,
+        )
+        db.add(transfer)
+        db.flush()
+        evidence = create_evidence(
+            db, ledger, "TRANSFER", transfer.id, transfer_payload(transfer)
+        )
+        db.commit()
+        return {
+            **transfer_json(transfer),
+            "evidence_id": evidence.id,
+            "tx_hash": evidence.tx_hash,
+        }
+
+    @app.get(
+        "/api/transfers",
+        dependencies=[
+            Depends(require_roles("admin", "dispatcher", "customer"))
+        ],
+    )
+    def list_transfers(
+        plant_id: int | None = None,
+        identity: Identity = Depends(current_identity),
+        db: Session = Depends(get_session),
+    ):
+        query = select(PlantTransfer).order_by(PlantTransfer.id.desc())
+        if plant_id is not None:
+            query = query.where(PlantTransfer.plant_id == plant_id)
+        if identity.role == "customer":
+            query = (
+                query.join(Plant, Plant.id == PlantTransfer.plant_id)
+                .join(Site, Site.id == Plant.site_id)
+                .where(Site.customer_id == identity.customer_id)
+            )
+        return [transfer_json(transfer) for transfer in db.scalars(query).all()]
+
+    @app.post(
+        "/api/settlements",
+        status_code=status.HTTP_201_CREATED,
+        dependencies=[Depends(require_roles("admin", "dispatcher"))],
+    )
+    def create_settlement(
+        body: SettlementCreate,
+        db: Session = Depends(get_session),
+    ):
+        if body.period_start > body.period_end:
+            raise HTTPException(400, "period_start must not be after period_end")
+        if db.get(Customer, body.customer_id) is None:
+            raise HTTPException(404, "customer not found")
+        task_count = (
+            db.scalar(
+                select(func.count())
+                .select_from(MaintenanceTask)
+                .join(Plant, Plant.id == MaintenanceTask.plant_id)
+                .join(Site, Site.id == Plant.site_id)
+                .where(
+                    Site.customer_id == body.customer_id,
+                    MaintenanceTask.plan_date >= body.period_start,
+                    MaintenanceTask.plan_date <= body.period_end,
+                )
+            )
+            or 0
+        )
+        settlement = Settlement(
+            customer_id=body.customer_id,
+            period_start=body.period_start,
+            period_end=body.period_end,
+            amount=body.amount,
+            task_count=task_count,
+            status="draft",
+        )
+        db.add(settlement)
+        try:
+            db.flush()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(409, "settlement period already exists") from None
+        evidence = create_evidence(
+            db, ledger, "SETTLEMENT", settlement.id, settlement_payload(settlement)
+        )
+        db.commit()
+        return {
+            **settlement_json(settlement),
+            "evidence_id": evidence.id,
+            "tx_hash": evidence.tx_hash,
+        }
+
+    @app.get(
+        "/api/settlements",
+        dependencies=[
+            Depends(require_roles("admin", "dispatcher", "customer"))
+        ],
+    )
+    def list_settlements(
+        identity: Identity = Depends(current_identity),
+        db: Session = Depends(get_session),
+    ):
+        query = select(Settlement).order_by(Settlement.id.desc())
+        if identity.role == "customer":
+            query = query.where(Settlement.customer_id == identity.customer_id)
+        return [
+            settlement_json(settlement)
+            for settlement in db.scalars(query).all()
+        ]
+
+    @app.put(
+        "/api/settlements/{settlement_id}/confirm",
+        dependencies=[Depends(require_roles("admin", "dispatcher"))],
+    )
+    def confirm_settlement(
+        settlement_id: int,
+        db: Session = Depends(get_session),
+    ):
+        settlement = db.get(Settlement, settlement_id)
+        if settlement is None:
+            raise HTTPException(404, "settlement not found")
+        if settlement.status != "draft":
+            raise HTTPException(409, "only draft settlements can be confirmed")
+        settlement.status = "confirmed"
+        settlement.confirmed_at = datetime.now(timezone.utc)
+        db.commit()
+        return settlement_json(settlement)
 
     @app.post(
         "/api/plans",
@@ -993,16 +1251,7 @@ def create_app(
         )
         if evidence is None:
             raise HTTPException(404, "evidence not found")
-        if identity.role == "customer":
-            if biz_type != "WORK_ORDER":
-                raise HTTPException(403, "customer cannot inspect this evidence")
-            order = db.get(WorkOrder, biz_id)
-            task = db.get(MaintenanceTask, order.task_id) if order else None
-            plant = db.get(Plant, task.plant_id) if task else None
-            site = db.get(Site, plant.site_id) if plant else None
-            if site is None:
-                raise HTTPException(404, "work order not found")
-            require_customer_access(identity, site.customer_id)
+        require_evidence_scope(db, identity, biz_type, biz_id)
         return {
             "biz_type": evidence.biz_type,
             "biz_id": evidence.biz_id,
@@ -1034,16 +1283,7 @@ def create_app(
         )
         if evidence is None:
             raise HTTPException(404, "evidence not found")
-        if identity.role == "customer":
-            if biz_type != "WORK_ORDER":
-                raise HTTPException(403, "customer cannot verify this evidence")
-            order = db.get(WorkOrder, biz_id)
-            task = db.get(MaintenanceTask, order.task_id) if order else None
-            plant = db.get(Plant, task.plant_id) if task else None
-            site = db.get(Site, plant.site_id) if plant else None
-            if site is None:
-                raise HTTPException(404, "work order not found")
-            require_customer_access(identity, site.customer_id)
+        require_evidence_scope(db, identity, biz_type, biz_id)
         if biz_type == "WORK_ORDER":
             record = db.get(WorkOrder, biz_id)
             if record is None:
@@ -1054,6 +1294,16 @@ def create_app(
             if record is None:
                 raise HTTPException(404, "acceptance not found")
             payload = acceptance_payload(record)
+        elif biz_type == "TRANSFER":
+            record = db.get(PlantTransfer, biz_id)
+            if record is None:
+                raise HTTPException(404, "transfer not found")
+            payload = transfer_payload(record)
+        elif biz_type == "SETTLEMENT":
+            record = db.get(Settlement, biz_id)
+            if record is None:
+                raise HTTPException(404, "settlement not found")
+            payload = settlement_payload(record)
         else:
             raise HTTPException(400, "unsupported evidence type")
         from .evidence import canonical_hash

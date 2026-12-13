@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from decimal import Decimal
 
 from pydantic import BaseModel, Field
 
@@ -36,6 +37,26 @@ class PlantCreate(BaseModel):
 
 class PlantStatusUpdate(BaseModel):
     status: str = Field(pattern="^(alive|dead|removed)$")
+
+
+class TransferCreate(BaseModel):
+    plant_id: int
+    from_site_id: int | None = None
+    to_site_id: int | None = None
+    transfer_type: str = Field(pattern="^(enter|move|replace|exit)$")
+    quantity: int = Field(gt=0)
+    reason: str = Field(default="", max_length=500)
+    occurred_at: datetime | None = None
+    photo_sha256: str | None = Field(
+        default=None, pattern="^[0-9a-f]{64}$"
+    )
+
+
+class SettlementCreate(BaseModel):
+    customer_id: int
+    period_start: date
+    period_end: date
+    amount: Decimal = Field(ge=0)
 
 
 class PlanCreate(BaseModel):
