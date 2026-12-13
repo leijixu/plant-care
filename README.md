@@ -83,6 +83,35 @@ python -m app.init_admin
 `.env` 已被 `.gitignore` 排除，里面放本机 SQLite 地址、随机 JWT 密钥和初始管理员
 密码。`launch.json` 会通过 `envFile` 读取它。新机器从 `.env.example` 复制一份再改。
 
+## 前端（Vue 3 单工程三端）
+
+`frontend/` 是 Vue 3 + Vite + Vue Router + Pinia 的单工程，包含三组路由：
+
+- `/admin`：运营/调度端，Element Plus；概览、客户、点位、植株、任务、工单验收。
+- `/worker`：养护作业端，Vant 手机布局；任务列表、作业填报、照片上传。
+- `/portal`：客户查询端；概览、点位/植株、工单、照片、存证校验、结算单。
+
+启动：
+
+```powershell
+# 终端 1：后端
+.\.venv\Scripts\python.exe -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000
+
+# 终端 2：前端
+cd frontend
+npm install
+npm run dev
+```
+
+打开 <http://127.0.0.1:5173>。演示账号密码均为 `demo-pass-123`：
+
+```text
+admin_demo / dispatcher_demo / worker_demo / customer_demo
+```
+
+`/preview.html?as=admin|worker|customer` 是仅本地开发用的自动登录预览页，
+不会进入正式菜单；`npm run build` 输出到 `frontend/dist/`。
+
 ## 环境
 
 - 项目 `.venv` 使用 Python 3.12.14；全局 Python 3.14 不再是项目默认解释器。
@@ -92,6 +121,7 @@ python -m app.init_admin
 - 依赖锁定在 `requirements-lock.txt`；`pyproject.toml` 保留版本范围。
 - MySQL 8 主流程、照片、补做、统计、流转和结算 smoke 已通过（14 张表）；
   20 项自动化测试仍默认使用 SQLite，MySQL 边界测试待补。
+- 前端使用 Node 24 / npm 11；`npm run dev` 与 `npm run build` 均已验证。
 - 生产环境必须设置 `PLANT_CARE_JWT_SECRET`。设置 `PLANT_CARE_ENV=production`
   且缺少密钥时，应用会拒绝启动。
 - `/api/_test` 下的篡改演示路由默认关闭；只有测试显式传入
@@ -124,13 +154,14 @@ python -m app.init_admin
 - 当前只有后端 API，尚未实现 Vue 三端页面。
 - 当前只有本地账本，尚未部署 FISCO BCOS。
 - 当前已实现 JWT 登录、四类角色和客户数据隔离。
-- 当前没有登录失败锁定、登出令牌失效、RAG 和 Vue 三端页面。
+- 当前没有登录失败锁定、登出令牌失效、RAG；Vue 三端已有骨架，业务表单和完整
+  CRUD 仍需补齐。
 - 当前用应用内异步循环完成每日生成，尚未接 APScheduler 或分布式调度。
 - 本地账本只能证明快照生成后是否被改动，不能证明照片、定位和现场事实本身真实。
 - 上述未完成功能按需求和执行规划继续实现，不能写成已经交付。
 
 ## 下一步
 
-进入 Vue 三端页面和 RAG 双路召回。FISCO 已按时间盒封存，详见
+补齐 Vue 三端业务表单、照片和验收交互，再进入 RAG 双路召回。FISCO 已按时间盒封存，详见
 `docs/下一步执行清单.md`。
 

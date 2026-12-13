@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>前端演示预览</title>
+  </head>
+  <body style="font-family: sans-serif; padding: 24px">
+    <p>正在登录演示账号...</p>
+    <script>
+      const role = new URLSearchParams(location.search).get('as') || 'admin'
+      const accounts = {
+        admin: 'admin_demo',
+        dispatcher: 'dispatcher_demo',
+        worker: 'worker_demo',
+        customer: 'customer_demo',
+      }
+      const target = {
+        admin: '/admin/dashboard',
+        dispatcher: '/admin/dashboard',
+        worker: '/worker/tasks',
+        customer: '/portal/home',
+      }
+      ;(async () => {
+        const response = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            username: accounts[role],
+            password: 'demo-pass-123',
+          }),
+        })
+        if (!response.ok) {
+          document.body.innerHTML = '<pre>演示账号登录失败</pre>'
+          return
+        }
+        const data = await response.json()
+        localStorage.setItem('plant_token', data.access_token)
+        localStorage.setItem('plant_user', JSON.stringify(data.user))
+        location.replace(target[role] || target.admin)
+      })()
+    </script>
+  </body>
+</html>

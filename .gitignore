@@ -10,4 +10,10 @@ pytest-of-*/
 *.db
 .env
 uploads/
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/preview-*.png
+frontend/vite.*.log
+backend.*.log
 
