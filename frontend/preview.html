@@ -8,6 +8,7 @@
     <p>正在登录演示账号...</p>
     <script>
       const role = new URLSearchParams(location.search).get('as') || 'admin'
+      const path = new URLSearchParams(location.search).get('path')
       const accounts = {
         admin: 'admin_demo',
         dispatcher: 'dispatcher_demo',
@@ -36,7 +37,7 @@
         const data = await response.json()
         localStorage.setItem('plant_token', data.access_token)
         localStorage.setItem('plant_user', JSON.stringify(data.user))
-        location.replace(target[role] || target.admin)
+        location.replace(path || target[role] || target.admin)
       })()
     </script>
   </body>

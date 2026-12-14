@@ -200,3 +200,16 @@ def test_task_generation_and_reassignment_are_role_scoped(tmp_path) -> None:
         headers=worker_b_headers,
     ).status_code == 403
 
+
+def test_user_list_role_filter(tmp_path) -> None:
+    client = make_client(tmp_path)
+    admin = headers(client, "admin", "admin-pass")
+    worker = headers(client, "worker", "worker-pass")
+
+    users = client.get("/api/users?role=worker", headers=admin)
+    assert users.status_code == 200
+    assert users.json()
+    assert all(user["role"] == "worker" for user in users.json())
+
+    assert client.get("/api/users", headers=worker).status_code == 403
+

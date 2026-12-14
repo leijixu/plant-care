@@ -3,7 +3,8 @@
     <h1 class="page-title">植株</h1>
     <p class="page-subtitle">植株台账、数量和存活状态</p>
     <div class="toolbar">
-      <el-button type="primary" @click="load">刷新</el-button>
+      <el-button type="primary" @click="openCreate">新增植株</el-button>
+      <el-button @click="load">刷新</el-button>
       <el-tag effect="plain">共 {{ rows.length }} 条台账</el-tag>
     </div>
     <el-card shadow="never">
@@ -21,21 +22,93 @@
         </el-table-column>
       </el-table>
     </el-card>
+
+    <el-dialog v-model="dialogVisible" title="新增植株" width="460px">
+      <el-form label-position="top">
+        <el-form-item label="点位">
+          <el-select v-model="form.site_id" placeholder="选择点位" style="width: 100%">
+            <el-option v-for="item in sites" :key="item.id" :label="`${item.name}（#${item.id}）`" :value="item.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="品种">
+          <el-input v-model="form.species" placeholder="例如：绿萝 / 发财树" />
+        </el-form-item>
+        <el-form-item label="数量">
+          <el-input-number v-model="form.quantity" :min="1" :max="9999" />
+        </el-form-item>
+        <el-form-item label="状态">
+          <el-select v-model="form.status" style="width: 100%">
+            <el-option label="存活" value="alive" />
+            <el-option label="死亡" value="dead" />
+            <el-option label="已移除" value="removed" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="dialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="save">保存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { apiRequest } from '../../api/client'
 
 const rows = ref([])
+const sites = ref([])
+const dialogVisible = ref(false)
+const saving = ref(false)
+const form = reactive({ site_id: null, species: '', quantity: 1, status: 'alive' })
+
 async function load() {
   try {
-    rows.value = await apiRequest('/plants')
+    const [plantRows, siteRows] = await Promise.all([
+      apiRequest('/plants'),
+      apiRequest('/sites'),
+    ])
+    rows.value = plantRows
+    sites.value = siteRows
   } catch (error) {
     ElMessage.error(error.message)
   }
 }
+
+function openCreate() {
+  form.site_id = sites.value[0]?.id ?? null
+  form.species = ''
+  form.quantity = 1
+  form.status = 'alive'
+  dialogVisible.value = true
+}
+
+async function save() {
+  if (!form.site_id || !form.species.trim() || !form.quantity) {
+    ElMessage.warning('请选择点位并填写品种、数量')
+    return
+  }
+  saving.value = true
+  try {
+    await apiRequest('/plants', {
+      method: 'POST',
+      body: {
+        site_id: form.site_id,
+        species: form.species.trim(),
+        quantity: form.quantity,
+        status: form.status,
+      },
+    })
+    ElMessage.success('植株台账已创建')
+    dialogVisible.value = false
+    await load()
+  } catch (error) {
+    ElMessage.error(error.message)
+  } finally {
+    saving.value = false
+  }
+}
+
 onMounted(load)
 </script>

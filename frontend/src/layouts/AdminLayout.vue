@@ -13,6 +13,7 @@
         <el-menu-item index="/admin/customers">客户</el-menu-item>
         <el-menu-item index="/admin/sites">点位</el-menu-item>
         <el-menu-item index="/admin/plants">植株</el-menu-item>
+        <el-menu-item index="/admin/plans">养护方案</el-menu-item>
         <el-menu-item index="/admin/tasks">周期任务</el-menu-item>
         <el-menu-item index="/admin/work-orders">工单 / 验收</el-menu-item>
       </el-menu>

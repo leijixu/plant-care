@@ -323,6 +323,28 @@ def create_app(
             "customer_id": user.customer_id,
         }
 
+    @app.get(
+        "/api/users",
+        dependencies=[Depends(require_roles("admin", "dispatcher"))],
+    )
+    def list_users(
+        role: str | None = None,
+        db: Session = Depends(get_session),
+    ):
+        query = select(User).order_by(User.id)
+        if role:
+            query = query.where(User.role == role)
+        return [
+            {
+                "id": user.id,
+                "username": user.username,
+                "role": user.role,
+                "customer_id": user.customer_id,
+                "active": user.active,
+            }
+            for user in db.scalars(query).all()
+        ]
+
     @app.post(
         "/api/customers",
         status_code=status.HTTP_201_CREATED,

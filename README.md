@@ -87,7 +87,8 @@ python -m app.init_admin
 
 `frontend/` 是 Vue 3 + Vite + Vue Router + Pinia 的单工程，包含三组路由：
 
-- `/admin`：运营/调度端，Element Plus；概览、客户、点位、植株、任务、工单验收。
+- `/admin`：运营/调度端，Element Plus；概览、客户、点位、植株、方案、任务、
+  工单验收；已接新增客户/点位/植株/方案、任务生成/逾期/改派。
 - `/worker`：养护作业端，Vant 手机布局；任务列表、作业填报、照片上传。
 - `/portal`：客户查询端；概览、点位/植株、工单、照片、存证校验、结算单。
 
@@ -120,7 +121,7 @@ admin_demo / dispatcher_demo / worker_demo / customer_demo
   APScheduler、Chroma、BGE、Jieba、rank_bm25 和 FISCO SDK 尚未安装。
 - 依赖锁定在 `requirements-lock.txt`；`pyproject.toml` 保留版本范围。
 - MySQL 8 主流程、照片、补做、统计、流转和结算 smoke 已通过（14 张表）；
-  20 项自动化测试仍默认使用 SQLite，MySQL 边界测试待补。
+  21 项自动化测试仍默认使用 SQLite，MySQL 边界测试待补。
 - 前端使用 Node 24 / npm 11；`npm run dev` 与 `npm run build` 均已验证。
 - 生产环境必须设置 `PLANT_CARE_JWT_SECRET`。设置 `PLANT_CARE_ENV=production`
   且缺少密钥时，应用会拒绝启动。
@@ -133,7 +134,7 @@ admin_demo / dispatcher_demo / worker_demo / customer_demo
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-当前 20 个测试全部通过，覆盖：
+当前 21 个测试全部通过，覆盖：
 
 - 登录、JWT 篡改与过期、加盐密码哈希和四类角色。
 - 客户、点位、植株、养护方案、任务生成、工单、验收和存证校验。
@@ -154,14 +155,14 @@ admin_demo / dispatcher_demo / worker_demo / customer_demo
 - 当前只有后端 API，尚未实现 Vue 三端页面。
 - 当前只有本地账本，尚未部署 FISCO BCOS。
 - 当前已实现 JWT 登录、四类角色和客户数据隔离。
-- 当前没有登录失败锁定、登出令牌失效、RAG；Vue 三端已有骨架，业务表单和完整
-  CRUD 仍需补齐。
+- 当前没有登录失败锁定、登出令牌失效、RAG；Vue 三端已有基础表单，复杂编辑/
+  删除/分页仍需补齐。
 - 当前用应用内异步循环完成每日生成，尚未接 APScheduler 或分布式调度。
 - 本地账本只能证明快照生成后是否被改动，不能证明照片、定位和现场事实本身真实。
 - 上述未完成功能按需求和执行规划继续实现，不能写成已经交付。
 
 ## 下一步
 
-补齐 Vue 三端业务表单、照片和验收交互，再进入 RAG 双路召回。FISCO 已按时间盒封存，详见
+补齐 Vue 三端复杂编辑/删除/分页，再进入 RAG 双路召回。FISCO 已按时间盒封存，详见
 `docs/下一步执行清单.md`。
 

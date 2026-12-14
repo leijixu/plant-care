@@ -18,6 +18,7 @@ const routes = [
       { path: 'customers', component: () => import('../views/admin/Customers.vue') },
       { path: 'sites', component: () => import('../views/admin/Sites.vue') },
       { path: 'plants', component: () => import('../views/admin/Plants.vue') },
+      { path: 'plans', component: () => import('../views/admin/Plans.vue') },
       { path: 'tasks', component: () => import('../views/admin/Tasks.vue') },
       { path: 'work-orders', component: () => import('../views/admin/WorkOrders.vue') },
     ],
