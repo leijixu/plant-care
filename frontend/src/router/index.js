@@ -21,6 +21,7 @@ const routes = [
       { path: 'plans', component: () => import('../views/admin/Plans.vue') },
       { path: 'tasks', component: () => import('../views/admin/Tasks.vue') },
       { path: 'work-orders', component: () => import('../views/admin/WorkOrders.vue') },
+      { path: 'knowledge', component: () => import('../views/admin/Knowledge.vue') },
     ],
   },
   {
@@ -31,6 +32,7 @@ const routes = [
       { path: '', redirect: '/worker/tasks' },
       { path: 'tasks', component: () => import('../views/worker/Tasks.vue') },
       { path: 'submit/:taskId', component: () => import('../views/worker/Submit.vue') },
+      { path: 'ask', component: () => import('../views/DiseaseAsk.vue') },
     ],
   },
   {
@@ -41,6 +43,7 @@ const routes = [
       { path: '', redirect: '/portal/home' },
       { path: 'home', component: () => import('../views/portal/Home.vue') },
       { path: 'records', component: () => import('../views/portal/Records.vue') },
+      { path: 'ask', component: () => import('../views/DiseaseAsk.vue') },
     ],
   },
   { path: '/', redirect: '/login' },

@@ -21,6 +21,13 @@ mysql = [
     "cryptography>=42,<48",
     "alembic>=1.13,<2",
 ]
+rag = [
+    "jieba>=0.42,<1",
+    "rank-bm25>=0.2.2,<1",
+    "numpy>=2,<3",
+    "sentence-transformers>=5.7,<6",
+    "chromadb>=1.5,<2",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

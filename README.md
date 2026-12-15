@@ -70,6 +70,37 @@ python -m app.init_admin
 - `GET /api/settlements`：管理员/调度员看全部，客户只看本客户结算单。
 - `PUT /api/settlements/{id}/confirm`：把草稿结算单确认；确认后不可重复确认。
 
+## 病害知识库与问答
+
+- `POST /api/disease-kb`、`PUT /api/disease-kb/{id}`：管理员/调度员维护品种、
+  病害名、症状、病因、防治方法；每次修改 `version` 加一并提示需要重建索引。
+- `GET /api/disease-kb?species=&status_value=`：四类角色可读；注意状态参数名是
+  `status_value`。
+- `POST /api/disease-kb/rebuild`：按症状/病因/防治切成 3 段，写 `kb_chunk` 和
+  向量，索引版本写 `rag_index_state`。
+- `POST /api/disease/answer`：输入症状和可选品种，返回 `answer`、`citations`、
+  `retrieval_mode`、`fallback`、`degraded`、`index_version` 和耗时。
+
+检索链路：BGE（`BAAI/bge-small-zh-v1.5`）向量召回 + Jieba/BM25 关键词召回，
+RRF（`k=60`）融合，两路各取 20 条候选、最终 5 条；阈值 0.5。向量或 BM25
+任一路异常时降级为单路，两路都没有合格结果时直接返回“没有检索到”，不调用大模型。
+大模型可选：配置 `PLANT_CARE_LLM_API_KEY`、`PLANT_CARE_LLM_BASE_URL`、
+`PLANT_CARE_LLM_MODEL` 后生成答案；未配置时 `fallback=true`，直接返回检索原文。
+
+向量默认写入 MySQL 的 `kb_vector` 表，查询时在进程内做余弦计算（千级片段足够）；
+`PLANT_CARE_VECTOR_STORE=chroma` 可切到 Chroma，但本机 Windows 账号下 Chroma
+1.5.9 打开本地库报 `code 14`，因此不作为默认。
+
+BGE 模型缓存在项目 `.hf-cache/`，默认走 `https://hf-mirror.com`。首次加载约 30 至
+60 秒，之后单次问答在 10 至 30 毫秒级（不含大模型生成）。
+
+安装 RAG 依赖（CPU 版 torch）：
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+.\.venv\Scripts\python.exe -m pip install -e ".[rag]"
+```
+
 ## VS Code
 
 1. 用 VS Code 打开文件夹 `C:\Users\李嘉轩\Desktop\毕业设计\代码\plant-care`。

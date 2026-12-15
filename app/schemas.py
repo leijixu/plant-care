@@ -59,6 +59,26 @@ class SettlementCreate(BaseModel):
     amount: Decimal = Field(ge=0)
 
 
+class DiseaseKbCreate(BaseModel):
+    species: str = Field(min_length=1, max_length=100)
+    name: str = Field(min_length=1, max_length=100)
+    symptom: str = Field(min_length=1, max_length=4000)
+    cause: str = Field(min_length=1, max_length=4000)
+    treatment: str = Field(min_length=1, max_length=4000)
+    status: str = Field(default="enabled", pattern="^(enabled|disabled)$")
+
+
+class DiseaseKbUpdate(DiseaseKbCreate):
+    pass
+
+
+class DiseaseQuery(BaseModel):
+    query: str = Field(min_length=1, max_length=1000)
+    species: str | None = Field(default=None, max_length=100)
+    top_k: int = Field(default=5, ge=1, le=20)
+    candidate_k: int = Field(default=20, ge=5, le=50)
+
+
 class PlanCreate(BaseModel):
     species: str = Field(min_length=1, max_length=100)
     operation: str = Field(min_length=1, max_length=30)

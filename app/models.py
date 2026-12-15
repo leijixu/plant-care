@@ -4,10 +4,12 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 
 from sqlalchemy import (
+    Boolean,
     Date,
     DateTime,
     ForeignKey,
     Integer,
+    LargeBinary,
     Numeric,
     String,
     Text,
@@ -180,6 +182,90 @@ class Settlement(Base):
     confirmed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )
+
+
+class DiseaseKb(Base):
+    __tablename__ = "disease_kb"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    species: Mapped[str] = mapped_column(String(100), index=True)
+    name: Mapped[str] = mapped_column(String(100), index=True)
+    symptom: Mapped[str] = mapped_column(Text)
+    cause: Mapped[str] = mapped_column(Text)
+    treatment: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), default="enabled")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class KbChunk(Base):
+    __tablename__ = "kb_chunk"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    disease_id: Mapped[int] = mapped_column(
+        ForeignKey("disease_kb.id"), index=True
+    )
+    section: Mapped[str] = mapped_column(String(20))
+    chunk_text: Mapped[str] = mapped_column(Text)
+    embedding_id: Mapped[str] = mapped_column(String(64), index=True)
+    embedding_model: Mapped[str] = mapped_column(String(100))
+    collection_name: Mapped[str] = mapped_column(String(100))
+    content_hash: Mapped[str] = mapped_column(String(64))
+    index_version: Mapped[int] = mapped_column(Integer, index=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )
+
+
+class RagIndexState(Base):
+    __tablename__ = "rag_index_state"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class KbVector(Base):
+    __tablename__ = "kb_vector"
+
+    chunk_id: Mapped[int] = mapped_column(
+        ForeignKey("kb_chunk.id"), primary_key=True
+    )
+    dim: Mapped[int] = mapped_column(Integer)
+    vector: Mapped[bytes] = mapped_column(LargeBinary)
+    index_version: Mapped[int] = mapped_column(Integer, index=True)
+
+
+class RagQueryLog(Base):
+    __tablename__ = "rag_query_log"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)
+    query_text: Mapped[str] = mapped_column(Text)
+    species: Mapped[str | None] = mapped_column(
+        String(100), nullable=True, index=True
+    )
+    top_k: Mapped[int] = mapped_column(Integer)
+    candidate_k: Mapped[int] = mapped_column(Integer)
+    vector_ids: Mapped[str] = mapped_column(Text, default="[]")
+    bm25_ids: Mapped[str] = mapped_column(Text, default="[]")
+    fused_ids: Mapped[str] = mapped_column(Text, default="[]")
+    retrieval_mode: Mapped[str] = mapped_column(String(20), default="none")
+    fallback: Mapped[bool] = mapped_column(Boolean, default=False)
+    degraded: Mapped[bool] = mapped_column(Boolean, default=False)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    model_name: Mapped[str] = mapped_column(String(100), default="")
+    index_version: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow
     )

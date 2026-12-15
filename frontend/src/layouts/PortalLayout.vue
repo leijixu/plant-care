@@ -8,6 +8,7 @@
       <el-menu mode="horizontal" :default-active="$route.path" router class="portal-menu">
         <el-menu-item index="/portal/home">我的概览</el-menu-item>
         <el-menu-item index="/portal/records">养护记录</el-menu-item>
+        <el-menu-item index="/portal/ask">病害问答</el-menu-item>
       </el-menu>
       <div class="portal-user">
         <span>{{ auth.user?.username }}</span>

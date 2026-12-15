@@ -1,6 +1,9 @@
 <template>
   <div class="worker-shell">
     <van-nav-bar title="养护作业端" fixed placeholder>
+      <template #left>
+        <van-button size="small" plain @click="router.push('/worker/ask')">问答</van-button>
+      </template>
       <template #right>
         <van-button size="small" plain @click="logout">退出</van-button>
       </template>

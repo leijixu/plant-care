@@ -39,6 +39,7 @@ from .evidence import (
 from .models import (
     Acceptance,
     Customer,
+    DiseaseKb,
     Evidence,
     MaintenancePlan,
     MaintenanceTask,
@@ -62,9 +63,13 @@ from .photos import (
     resolve_photo,
     save_photo,
 )
+from .rag import RagEngine
 from .schemas import (
     AcceptanceCreate,
     CustomerCreate,
+    DiseaseKbCreate,
+    DiseaseKbUpdate,
+    DiseaseQuery,
     LoginRequest,
     PhotoVerifyResponse,
     PlanApply,
@@ -131,6 +136,19 @@ def settlement_json(settlement: Settlement) -> dict:
             if settlement.confirmed_at is not None
             else None
         ),
+    }
+
+
+def disease_json(disease: DiseaseKb) -> dict:
+    return {
+        "id": disease.id,
+        "species": disease.species,
+        "name": disease.name,
+        "symptom": disease.symptom,
+        "cause": disease.cause,
+        "treatment": disease.treatment,
+        "status": disease.status,
+        "version": disease.version,
     }
 
 
@@ -234,6 +252,7 @@ def create_app(
     jwt_secret: str | None = None,
     enable_test_routes: bool = False,
     upload_dir: str | Path | None = None,
+    rag_engine: RagEngine | None = None,
 ) -> FastAPI:
     database_url = (
         database_url
@@ -249,6 +268,7 @@ def create_app(
     app.state.upload_dir = (
         Path(upload_dir).resolve() if upload_dir is not None else default_upload_dir()
     )
+    app.state.rag_engine = rag_engine
     secret = jwt_secret or os.environ.get("PLANT_CARE_JWT_SECRET")
     if not secret:
         if os.environ.get("PLANT_CARE_ENV", "").lower() == "production":
@@ -260,6 +280,11 @@ def create_app(
 
     def get_session() -> Generator[Session, None, None]:
         yield from session_dependency(factory)
+
+    def get_rag_engine() -> RagEngine:
+        if app.state.rag_engine is None:
+            app.state.rag_engine = RagEngine()
+        return app.state.rag_engine
 
     Base.metadata.create_all(engine)
     ensure_schema(engine)
@@ -957,6 +982,87 @@ def create_app(
             "plant_total": int(plant_total),
             "plant_alive": int(plant_alive),
         }
+
+    @app.post(
+        "/api/disease-kb",
+        status_code=status.HTTP_201_CREATED,
+        dependencies=[Depends(require_roles("admin", "dispatcher"))],
+    )
+    def create_disease(
+        body: DiseaseKbCreate,
+        db: Session = Depends(get_session),
+    ):
+        disease = DiseaseKb(**body.model_dump())
+        db.add(disease)
+        db.commit()
+        db.refresh(disease)
+        return {**disease_json(disease), "needs_rebuild": True}
+
+    @app.put(
+        "/api/disease-kb/{disease_id}",
+        dependencies=[Depends(require_roles("admin", "dispatcher"))],
+    )
+    def update_disease(
+        disease_id: int,
+        body: DiseaseKbUpdate,
+        db: Session = Depends(get_session),
+    ):
+        disease = db.get(DiseaseKb, disease_id)
+        if disease is None:
+            raise HTTPException(404, "disease entry not found")
+        for key, value in body.model_dump().items():
+            setattr(disease, key, value)
+        disease.version += 1
+        db.commit()
+        db.refresh(disease)
+        return {**disease_json(disease), "needs_rebuild": True}
+
+    @app.get(
+        "/api/disease-kb",
+        dependencies=[
+            Depends(require_roles("admin", "dispatcher", "worker", "customer"))
+        ],
+    )
+    def list_disease(
+        species: str | None = None,
+        status_value: str | None = None,
+        db: Session = Depends(get_session),
+    ):
+        query = select(DiseaseKb).order_by(DiseaseKb.id)
+        if species:
+            query = query.where(DiseaseKb.species == species)
+        if status_value:
+            query = query.where(DiseaseKb.status == status_value)
+        return [disease_json(disease) for disease in db.scalars(query).all()]
+
+    @app.post(
+        "/api/disease-kb/rebuild",
+        dependencies=[Depends(require_roles("admin", "dispatcher"))],
+    )
+    def rebuild_disease_index(
+        db: Session = Depends(get_session),
+    ):
+        return get_rag_engine().rebuild(db)
+
+    @app.post(
+        "/api/disease/answer",
+        dependencies=[
+            Depends(require_roles("admin", "dispatcher", "worker", "customer"))
+        ],
+    )
+    def disease_answer(
+        body: DiseaseQuery,
+        identity: Identity = Depends(current_identity),
+        db: Session = Depends(get_session),
+    ):
+        return get_rag_engine().query(
+            db,
+            identity.id,
+            body.query,
+            body.species,
+            body.top_k,
+            body.candidate_k,
+        )
 
     @app.put(
         "/api/tasks/{task_id}/dispatch",
