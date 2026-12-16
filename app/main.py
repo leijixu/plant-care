@@ -8,7 +8,7 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, HTTPException, UploadFile, status
 from fastapi.responses import FileResponse
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -67,6 +67,7 @@ from .rag import RagEngine
 from .schemas import (
     AcceptanceCreate,
     CustomerCreate,
+    CustomerUpdate,
     DiseaseKbCreate,
     DiseaseKbUpdate,
     DiseaseQuery,
@@ -74,9 +75,12 @@ from .schemas import (
     PhotoVerifyResponse,
     PlanApply,
     PlanCreate,
+    PlanUpdate,
     PlantCreate,
     PlantStatusUpdate,
+    PlantUpdate,
     SiteCreate,
+    SiteUpdate,
     SettlementCreate,
     TaskDispatch,
     TaskGenerate,
@@ -382,6 +386,55 @@ def create_app(
         db.refresh(customer)
         return {"id": customer.id, "name": customer.name}
 
+    @app.put(
+        "/api/customers/{customer_id}",
+        dependencies=[Depends(require_roles("admin"))],
+    )
+    def update_customer(
+        customer_id: int,
+        body: CustomerUpdate,
+        db: Session = Depends(get_session),
+    ):
+        customer = db.get(Customer, customer_id)
+        if customer is None:
+            raise HTTPException(404, "customer not found")
+        customer.name = body.name
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(409, "customer name already exists")
+        db.refresh(customer)
+        return {"id": customer.id, "name": customer.name}
+
+    @app.delete(
+        "/api/customers/{customer_id}",
+        status_code=status.HTTP_204_NO_CONTENT,
+        dependencies=[Depends(require_roles("admin"))],
+    )
+    def delete_customer(
+        customer_id: int,
+        db: Session = Depends(get_session),
+    ):
+        customer = db.get(Customer, customer_id)
+        if customer is None:
+            raise HTTPException(404, "customer not found")
+        if db.scalar(
+            select(func.count()).select_from(Site).where(
+                Site.customer_id == customer_id
+            )
+        ):
+            raise HTTPException(409, "customer has sites, delete them first")
+        if db.scalar(
+            select(func.count()).select_from(User).where(
+                User.customer_id == customer_id
+            )
+        ):
+            raise HTTPException(409, "customer has users, delete them first")
+        db.delete(customer)
+        db.commit()
+        return None
+
     @app.post(
         "/api/sites",
         status_code=status.HTTP_201_CREATED,
@@ -400,6 +453,58 @@ def create_app(
         db.commit()
         db.refresh(site)
         return {"id": site.id, "customer_id": site.customer_id, "name": site.name}
+
+    @app.put(
+        "/api/sites/{site_id}",
+        dependencies=[Depends(require_roles("admin", "dispatcher"))],
+    )
+    def update_site(
+        site_id: int,
+        body: SiteUpdate,
+        identity: Identity = Depends(current_identity),
+        db: Session = Depends(get_session),
+    ):
+        site = db.get(Site, site_id)
+        if site is None:
+            raise HTTPException(404, "site not found")
+        require_customer_access(identity, site.customer_id)
+        require_customer_access(identity, body.customer_id)
+        if db.get(Customer, body.customer_id) is None:
+            raise HTTPException(404, "customer not found")
+        for key, value in body.model_dump().items():
+            setattr(site, key, value)
+        db.commit()
+        db.refresh(site)
+        return {
+            "id": site.id,
+            "customer_id": site.customer_id,
+            "name": site.name,
+            "assignee_id": site.assignee_id,
+        }
+
+    @app.delete(
+        "/api/sites/{site_id}",
+        status_code=status.HTTP_204_NO_CONTENT,
+        dependencies=[Depends(require_roles("admin", "dispatcher"))],
+    )
+    def delete_site(
+        site_id: int,
+        identity: Identity = Depends(current_identity),
+        db: Session = Depends(get_session),
+    ):
+        site = db.get(Site, site_id)
+        if site is None:
+            raise HTTPException(404, "site not found")
+        require_customer_access(identity, site.customer_id)
+        if db.scalar(
+            select(func.count()).select_from(Plant).where(
+                Plant.site_id == site_id
+            )
+        ):
+            raise HTTPException(409, "site has plants, delete them first")
+        db.delete(site)
+        db.commit()
+        return None
 
     @app.post(
         "/api/plants",
@@ -425,6 +530,65 @@ def create_app(
             "species": plant.species,
             "status": plant.status,
         }
+
+    @app.put(
+        "/api/plants/{plant_id}",
+        dependencies=[Depends(require_roles("admin", "dispatcher"))],
+    )
+    def update_plant(
+        plant_id: int,
+        body: PlantUpdate,
+        identity: Identity = Depends(current_identity),
+        db: Session = Depends(get_session),
+    ):
+        plant = db.get(Plant, plant_id)
+        if plant is None:
+            raise HTTPException(404, "plant not found")
+        old_site = db.get(Site, plant.site_id)
+        require_customer_access(identity, old_site.customer_id)
+        new_site = db.get(Site, body.site_id)
+        if new_site is None:
+            raise HTTPException(404, "site not found")
+        require_customer_access(identity, new_site.customer_id)
+        for key, value in body.model_dump().items():
+            setattr(plant, key, value)
+        db.commit()
+        db.refresh(plant)
+        return {
+            "id": plant.id,
+            "site_id": plant.site_id,
+            "species": plant.species,
+            "quantity": plant.quantity,
+            "status": plant.status,
+        }
+
+    @app.delete(
+        "/api/plants/{plant_id}",
+        status_code=status.HTTP_204_NO_CONTENT,
+        dependencies=[Depends(require_roles("admin", "dispatcher"))],
+    )
+    def delete_plant(
+        plant_id: int,
+        identity: Identity = Depends(current_identity),
+        db: Session = Depends(get_session),
+    ):
+        plant = db.get(Plant, plant_id)
+        if plant is None:
+            raise HTTPException(404, "plant not found")
+        site = db.get(Site, plant.site_id)
+        require_customer_access(identity, site.customer_id)
+        for model in (PlanItem, MaintenanceTask, PlantTransfer):
+            if db.scalar(
+                select(func.count()).select_from(model).where(
+                    model.plant_id == plant_id
+                )
+            ):
+                raise HTTPException(
+                    409, "plant has plans/tasks/transfers, cannot delete"
+                )
+        db.delete(plant)
+        db.commit()
+        return None
 
     @app.get(
         "/api/customers",
@@ -720,6 +884,62 @@ def create_app(
         db.commit()
         db.refresh(plan)
         return {"id": plan.id, "species": plan.species, "operation": plan.operation}
+
+    @app.put(
+        "/api/plans/{plan_id}",
+        dependencies=[Depends(require_roles("admin", "dispatcher"))],
+    )
+    def update_plan(
+        plan_id: int,
+        body: PlanUpdate,
+        db: Session = Depends(get_session),
+    ):
+        plan = db.get(MaintenancePlan, plan_id)
+        if plan is None:
+            raise HTTPException(404, "plan not found")
+        for key, value in body.model_dump().items():
+            setattr(plan, key, value)
+        db.commit()
+        db.refresh(plan)
+        return {
+            "id": plan.id,
+            "species": plan.species,
+            "operation": plan.operation,
+            "cycle_days": plan.cycle_days,
+            "effective_from": plan.effective_from.isoformat(),
+            "active": plan.active,
+        }
+
+    @app.delete(
+        "/api/plans/{plan_id}",
+        status_code=status.HTTP_204_NO_CONTENT,
+        dependencies=[Depends(require_roles("admin", "dispatcher"))],
+    )
+    def delete_plan(
+        plan_id: int,
+        db: Session = Depends(get_session),
+    ):
+        plan = db.get(MaintenancePlan, plan_id)
+        if plan is None:
+            raise HTTPException(404, "plan not found")
+        item_ids = db.scalars(
+            select(PlanItem.id).where(PlanItem.plan_id == plan_id)
+        ).all()
+        if item_ids and db.scalar(
+            select(func.count())
+            .select_from(MaintenanceTask)
+            .where(MaintenanceTask.plan_item_id.in_(item_ids))
+        ):
+            raise HTTPException(
+                409, "plan already generated tasks, disable it instead"
+            )
+        if item_ids:
+            db.execute(
+                delete(PlanItem).where(PlanItem.plan_id == plan_id)
+            )
+        db.delete(plan)
+        db.commit()
+        return None
 
     @app.get(
         "/api/plans",

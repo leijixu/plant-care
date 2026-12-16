@@ -8,22 +8,31 @@
       <el-tag effect="plain">共 {{ plans.length }} 个方案</el-tag>
     </div>
     <el-card shadow="never">
-      <el-table :data="plans" size="small">
+      <el-table :data="pagedRows" size="small">
         <el-table-column prop="id" label="ID" width="70" />
         <el-table-column prop="species" label="品种" />
         <el-table-column prop="operation" label="作业" width="100" />
         <el-table-column prop="cycle_days" label="周期(天)" width="100" />
         <el-table-column prop="effective_from" label="生效日期" width="120" />
         <el-table-column prop="active" label="启用" width="80" />
-        <el-table-column label="操作" width="100">
+        <el-table-column label="操作" width="220">
           <template #default="{ row }">
             <el-button size="small" @click="openApply(row)">套用</el-button>
+            <el-button size="small" @click="openEdit(row)">编辑</el-button>
+            <el-button size="small" type="danger" plain @click="remove(row)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
+      <el-pagination
+        v-model:current-page="page"
+        :page-size="pageSize"
+        :total="plans.length"
+        layout="total, prev, pager, next"
+        style="margin-top: 12px; display: flex; justify-content: flex-end"
+      />
     </el-card>
 
-    <el-dialog v-model="createVisible" title="新增养护方案" width="500px">
+    <el-dialog v-model="createVisible" :title="editingId ? '编辑养护方案' : '新增养护方案'" width="500px">
       <el-form label-position="top">
         <el-form-item label="植物品种">
           <el-input v-model="form.species" placeholder="例如：绿萝" />
@@ -85,8 +94,8 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { apiRequest } from '../../api/client'
 
 const plans = ref([])
@@ -97,6 +106,10 @@ const applyVisible = ref(false)
 const saving = ref(false)
 const applying = ref(false)
 const applyPlanRow = ref(null)
+const page = ref(1)
+const pageSize = 10
+const editingId = ref(null)
+const editingActive = ref(true)
 const form = reactive({
   species: '',
   operation: '浇水',
@@ -105,6 +118,9 @@ const form = reactive({
   standard: '',
 })
 const applyForm = reactive({ plant_id: null, assignee_id: null, start_date: new Date().toISOString().slice(0, 10) })
+const pagedRows = computed(() =>
+  plans.value.slice((page.value - 1) * pageSize, page.value * pageSize),
+)
 
 async function load() {
   try {
@@ -122,11 +138,24 @@ async function load() {
 }
 
 function openCreate() {
+  editingId.value = null
+  editingActive.value = true
   form.species = ''
   form.operation = '浇水'
   form.cycle_days = 7
   form.effective_from = new Date().toISOString().slice(0, 10)
   form.standard = ''
+  createVisible.value = true
+}
+
+function openEdit(plan) {
+  editingId.value = plan.id
+  editingActive.value = plan.active
+  form.species = plan.species
+  form.operation = plan.operation
+  form.cycle_days = plan.cycle_days
+  form.effective_from = plan.effective_from
+  form.standard = plan.standard || ''
   createVisible.value = true
 }
 
@@ -137,23 +166,37 @@ async function savePlan() {
   }
   saving.value = true
   try {
-    await apiRequest('/plans', {
-      method: 'POST',
+    await apiRequest(editingId.value ? `/plans/${editingId.value}` : '/plans', {
+      method: editingId.value ? 'PUT' : 'POST',
       body: {
         species: form.species.trim(),
         operation: form.operation,
         cycle_days: form.cycle_days,
         effective_from: form.effective_from,
         standard: form.standard,
+        active: editingActive.value,
       },
     })
-    ElMessage.success('方案已创建')
+    ElMessage.success(editingId.value ? '方案已更新' : '方案已创建')
     createVisible.value = false
     await load()
   } catch (error) {
     ElMessage.error(error.message)
   } finally {
     saving.value = false
+  }
+}
+
+async function remove(plan) {
+  try {
+    await ElMessageBox.confirm(`确定删除方案「${plan.species} · ${plan.operation}」？已生成任务的方案会被拒绝。`, '删除确认', {
+      type: 'warning',
+    })
+    await apiRequest(`/plans/${plan.id}`, { method: 'DELETE' })
+    ElMessage.success('方案已删除')
+    await load()
+  } catch (error) {
+    if (error !== 'cancel') ElMessage.error(error.message || '删除失败')
   }
 }
 

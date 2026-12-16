@@ -8,7 +8,7 @@
       <el-tag effect="plain">共 {{ rows.length }} 条台账</el-tag>
     </div>
     <el-card shadow="never">
-      <el-table :data="rows" size="small">
+      <el-table :data="pagedRows" size="small">
         <el-table-column prop="id" label="ID" width="70" />
         <el-table-column prop="site_id" label="点位 ID" width="90" />
         <el-table-column prop="species" label="品种" />
@@ -20,10 +20,23 @@
             </el-tag>
           </template>
         </el-table-column>
+        <el-table-column label="操作" width="150">
+          <template #default="{ row }">
+            <el-button size="small" @click="openEdit(row)">编辑</el-button>
+            <el-button size="small" type="danger" plain @click="remove(row)">删除</el-button>
+          </template>
+        </el-table-column>
       </el-table>
+      <el-pagination
+        v-model:current-page="page"
+        :page-size="pageSize"
+        :total="rows.length"
+        layout="total, prev, pager, next"
+        style="margin-top: 12px; display: flex; justify-content: flex-end"
+      />
     </el-card>
 
-    <el-dialog v-model="dialogVisible" title="新增植株" width="460px">
+    <el-dialog v-model="dialogVisible" :title="editingId ? '编辑植株' : '新增植株'" width="460px">
       <el-form label-position="top">
         <el-form-item label="点位">
           <el-select v-model="form.site_id" placeholder="选择点位" style="width: 100%">
@@ -53,15 +66,21 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { apiRequest } from '../../api/client'
 
 const rows = ref([])
 const sites = ref([])
+const page = ref(1)
+const pageSize = 10
+const editingId = ref(null)
 const dialogVisible = ref(false)
 const saving = ref(false)
 const form = reactive({ site_id: null, species: '', quantity: 1, status: 'alive' })
+const pagedRows = computed(() =>
+  rows.value.slice((page.value - 1) * pageSize, page.value * pageSize),
+)
 
 async function load() {
   try {
@@ -77,10 +96,20 @@ async function load() {
 }
 
 function openCreate() {
+  editingId.value = null
   form.site_id = sites.value[0]?.id ?? null
   form.species = ''
   form.quantity = 1
   form.status = 'alive'
+  dialogVisible.value = true
+}
+
+function openEdit(row) {
+  editingId.value = row.id
+  form.site_id = row.site_id
+  form.species = row.species
+  form.quantity = row.quantity
+  form.status = row.status
   dialogVisible.value = true
 }
 
@@ -91,8 +120,8 @@ async function save() {
   }
   saving.value = true
   try {
-    await apiRequest('/plants', {
-      method: 'POST',
+    await apiRequest(editingId.value ? `/plants/${editingId.value}` : '/plants', {
+      method: editingId.value ? 'PUT' : 'POST',
       body: {
         site_id: form.site_id,
         species: form.species.trim(),
@@ -100,13 +129,26 @@ async function save() {
         status: form.status,
       },
     })
-    ElMessage.success('植株台账已创建')
+    ElMessage.success(editingId.value ? '植株已更新' : '植株台账已创建')
     dialogVisible.value = false
     await load()
   } catch (error) {
     ElMessage.error(error.message)
   } finally {
     saving.value = false
+  }
+}
+
+async function remove(row) {
+  try {
+    await ElMessageBox.confirm(`确定删除植株 #${row.id}（${row.species}）？有方案/任务时会被拒绝。`, '删除确认', {
+      type: 'warning',
+    })
+    await apiRequest(`/plants/${row.id}`, { method: 'DELETE' })
+    ElMessage.success('植株已删除')
+    await load()
+  } catch (error) {
+    if (error !== 'cancel') ElMessage.error(error.message || '删除失败')
   }
 }
 

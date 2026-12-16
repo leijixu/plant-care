@@ -8,15 +8,28 @@
       <el-tag effect="plain">共 {{ rows.length }} 个点位</el-tag>
     </div>
     <el-card shadow="never">
-      <el-table :data="rows" size="small">
+      <el-table :data="pagedRows" size="small">
         <el-table-column prop="id" label="ID" width="70" />
         <el-table-column prop="customer_id" label="客户 ID" width="100" />
         <el-table-column prop="name" label="点位名称" />
         <el-table-column prop="assignee_id" label="默认负责人" width="120" />
+        <el-table-column label="操作" width="150">
+          <template #default="{ row }">
+            <el-button size="small" @click="openEdit(row)">编辑</el-button>
+            <el-button size="small" type="danger" plain @click="remove(row)">删除</el-button>
+          </template>
+        </el-table-column>
       </el-table>
+      <el-pagination
+        v-model:current-page="page"
+        :page-size="pageSize"
+        :total="rows.length"
+        layout="total, prev, pager, next"
+        style="margin-top: 12px; display: flex; justify-content: flex-end"
+      />
     </el-card>
 
-    <el-dialog v-model="dialogVisible" title="新增点位" width="460px">
+    <el-dialog v-model="dialogVisible" :title="editingId ? '编辑点位' : '新增点位'" width="460px">
       <el-form label-position="top">
         <el-form-item label="客户">
           <el-select v-model="form.customer_id" placeholder="选择客户" style="width: 100%">
@@ -41,16 +54,22 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { apiRequest } from '../../api/client'
 
 const rows = ref([])
 const customers = ref([])
 const workers = ref([])
+const page = ref(1)
+const pageSize = 10
+const editingId = ref(null)
 const dialogVisible = ref(false)
 const saving = ref(false)
 const form = reactive({ customer_id: null, name: '', assignee_id: null })
+const pagedRows = computed(() =>
+  rows.value.slice((page.value - 1) * pageSize, page.value * pageSize),
+)
 
 async function load() {
   try {
@@ -68,9 +87,18 @@ async function load() {
 }
 
 function openCreate() {
+  editingId.value = null
   form.customer_id = customers.value[0]?.id ?? null
   form.assignee_id = workers.value[0]?.id ?? null
   form.name = ''
+  dialogVisible.value = true
+}
+
+function openEdit(row) {
+  editingId.value = row.id
+  form.customer_id = row.customer_id
+  form.name = row.name
+  form.assignee_id = row.assignee_id
   dialogVisible.value = true
 }
 
@@ -81,21 +109,34 @@ async function save() {
   }
   saving.value = true
   try {
-    await apiRequest('/sites', {
-      method: 'POST',
+    await apiRequest(editingId.value ? `/sites/${editingId.value}` : '/sites', {
+      method: editingId.value ? 'PUT' : 'POST',
       body: {
         customer_id: form.customer_id,
         name: form.name.trim(),
         assignee_id: form.assignee_id,
       },
     })
-    ElMessage.success('点位已创建')
+    ElMessage.success(editingId.value ? '点位已更新' : '点位已创建')
     dialogVisible.value = false
     await load()
   } catch (error) {
     ElMessage.error(error.message)
   } finally {
     saving.value = false
+  }
+}
+
+async function remove(row) {
+  try {
+    await ElMessageBox.confirm(`确定删除点位「${row.name}」？有植株时会被拒绝。`, '删除确认', {
+      type: 'warning',
+    })
+    await apiRequest(`/sites/${row.id}`, { method: 'DELETE' })
+    ElMessage.success('点位已删除')
+    await load()
+  } catch (error) {
+    if (error !== 'cancel') ElMessage.error(error.message || '删除失败')
   }
 }
 

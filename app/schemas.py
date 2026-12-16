@@ -22,10 +22,18 @@ class CustomerCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
 
 
+class CustomerUpdate(CustomerCreate):
+    pass
+
+
 class SiteCreate(BaseModel):
     customer_id: int
     name: str = Field(min_length=1, max_length=100)
     assignee_id: int = 1
+
+
+class SiteUpdate(SiteCreate):
+    pass
 
 
 class PlantCreate(BaseModel):
@@ -33,6 +41,10 @@ class PlantCreate(BaseModel):
     species: str = Field(min_length=1, max_length=100)
     quantity: int = Field(gt=0)
     status: str = Field(default="alive", pattern="^(alive|dead|removed)$")
+
+
+class PlantUpdate(PlantCreate):
+    pass
 
 
 class PlantStatusUpdate(BaseModel):
@@ -86,6 +98,10 @@ class PlanCreate(BaseModel):
     standard: str = Field(default="", max_length=500)
     effective_from: date
     active: bool = True
+
+
+class PlanUpdate(PlanCreate):
+    pass
 
 
 class PlanApply(BaseModel):

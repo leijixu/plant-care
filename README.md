@@ -103,6 +103,21 @@ BGE 模型缓存在项目 `.hf-cache/`，默认走 `https://hf-mirror.com`。首
 .\.venv\Scripts\python.exe -m pip install -e ".[rag]"
 ```
 
+## 增删改与演示脚本
+
+- 客户、点位、植株、方案支持 `PUT` 编辑与 `DELETE` 删除；删除按引用关系拦截并返回 409：
+  客户有点位或账号、点位有植株、植株有方案项/任务/流转、方案已生成任务（提示改为停用）。
+- 管理端客户、点位、植株、方案列表支持前端分页（每页 10 条）、编辑和删除。
+- 一键主流程演示（需后端已启动）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\demo_flow.ps1
+```
+
+脚本依次输出十步：健康检查、管理员登录、创建演示养护人员、客户/点位/植株、
+方案套用、生成任务、作业填报、验收、存证校验、病害问答。页面演示顺序和边界说明见
+`docs/答辩演示脚本.md`。
+
 ## VS Code
 
 1. 用 VS Code 打开文件夹 `C:\Users\李嘉轩\Desktop\毕业设计\代码\plant-care`。
