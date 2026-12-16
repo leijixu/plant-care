@@ -172,3 +172,58 @@ def test_rag_knowledge_crud_permissions_and_rebuild_version(tmp_path: Path) -> N
     second = client.post("/api/disease-kb/rebuild", headers=admin)
     assert first.json()["index_version"] == 1
     assert second.json()["index_version"] == 2
+
+
+def test_llm_generation_and_failure_fallback(
+    tmp_path: Path, monkeypatch
+) -> None:
+    client = make_client(tmp_path)
+    admin = login(client, "admin", "admin-pass")
+    worker = login(client, "worker", "worker-pass")
+    seed_knowledge(client, admin)
+    assert client.post("/api/disease-kb/rebuild", headers=admin).status_code == 200
+
+    monkeypatch.setenv("PLANT_CARE_LLM_API_KEY", "test-key")
+    monkeypatch.setenv("PLANT_CARE_LLM_BASE_URL", "http://mock.local/v1")
+    monkeypatch.setenv("PLANT_CARE_LLM_MODEL", "mock-model")
+    captured: dict = {}
+
+    class DummyResponse:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {
+                "choices": [{"message": {"content": "建议剪除病叶 [1]"}}]
+            }
+
+    def fake_post(url: str, **kwargs) -> DummyResponse:
+        captured["url"] = url
+        captured["json"] = kwargs["json"]
+        captured["headers"] = kwargs["headers"]
+        return DummyResponse()
+
+    monkeypatch.setattr("httpx.post", fake_post)
+    body = client.post(
+        "/api/disease/answer",
+        json={"query": "绿萝叶尖发黄", "species": "绿萝"},
+        headers=worker,
+    ).json()
+    assert body["fallback"] is False
+    assert body["answer"] == "建议剪除病叶 [1]"
+    assert captured["url"] == "http://mock.local/v1/chat/completions"
+    assert captured["json"]["model"] == "mock-model"
+    assert captured["headers"]["Authorization"] == "Bearer test-key"
+
+    def failing_post(url: str, **kwargs) -> None:
+        raise RuntimeError("llm down")
+
+    monkeypatch.setattr("httpx.post", failing_post)
+    body = client.post(
+        "/api/disease/answer",
+        json={"query": "绿萝叶尖发黄", "species": "绿萝"},
+        headers=worker,
+    ).json()
+    assert body["fallback"] is True
+    assert "根据知识库检索到的内容" in body["answer"]
+    assert body["citations"]
