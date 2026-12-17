@@ -27,6 +27,9 @@
         <el-tag effect="plain" type="info">索引 v{{ result.index_version }}</el-tag>
         <el-tag v-if="result.fallback" effect="plain" type="warning">原文返回</el-tag>
         <el-tag v-if="result.degraded" effect="plain" type="danger">单路降级</el-tag>
+        <el-tooltip v-if="result.llm_error" :content="result.llm_error" placement="top">
+          <el-tag effect="plain" type="danger">模型调用失败</el-tag>
+        </el-tooltip>
       </div>
       <pre class="ask-answer">{{ result.answer }}</pre>
       <div v-if="result.citations.length" class="ask-citations">

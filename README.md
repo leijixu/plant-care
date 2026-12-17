@@ -88,6 +88,8 @@ RRF（`k=60`）融合，两路各取 20 条候选、最终 5 条；阈值 0.5。
 `PLANT_CARE_LLM_MODEL` 后生成答案；未配置时 `fallback=true`，直接返回检索原文。
 没有真实 key 时可用 `tools/mock_llm.py` 起一个 OpenAI 兼容的本地假服务（8010 端口）
 验证生成链路；停掉假服务再问一次，应自动降级为原文并标记 `fallback=true`。
+模型调用失败时接口会返回 `llm_error`（如 `http 402: insufficient_funds`），前端显示
+“模型调用失败”标签，避免静默降级。
 
 向量默认写入 MySQL 的 `kb_vector` 表，查询时在进程内做余弦计算（千级片段足够）；
 `PLANT_CARE_VECTOR_STORE=chroma` 可切到 Chroma，但本机 Windows 账号下 Chroma

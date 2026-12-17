@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime
 import asyncio
 import logging
 
@@ -19,7 +19,7 @@ async def generation_loop(app: FastAPI) -> None:
     while True:
         try:
             with app.state.session_factory() as db:
-                today = datetime.now(timezone.utc).date()
+                today = datetime.now().date()
                 created, advanced = generate_due_tasks(db, today)
                 overdue = mark_overdue_tasks(db, today)
             logger.info(

@@ -210,6 +210,7 @@ def test_llm_generation_and_failure_fallback(
         headers=worker,
     ).json()
     assert body["fallback"] is False
+    assert body["llm_error"] is None
     assert body["answer"] == "建议剪除病叶 [1]"
     assert captured["url"] == "http://mock.local/v1/chat/completions"
     assert captured["json"]["model"] == "mock-model"
@@ -225,5 +226,6 @@ def test_llm_generation_and_failure_fallback(
         headers=worker,
     ).json()
     assert body["fallback"] is True
+    assert "RuntimeError" in body["llm_error"]
     assert "根据知识库检索到的内容" in body["answer"]
     assert body["citations"]

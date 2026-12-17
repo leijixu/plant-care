@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import jieba
+import httpx
 import numpy as np
 from rank_bm25 import BM25Okapi
 from sqlalchemy import delete, select
@@ -528,11 +529,13 @@ class RagEngine:
             )
 
         fallback = False
+        llm_error: str | None = None
         if not citations:
             answer = "知识库中没有检索到相关内容，请补充知识条目后再试。"
         else:
-            answer = self._generate_answer(query, citations)
-            fallback = answer is None
+            generated, llm_error = self._generate_answer(query, citations)
+            fallback = generated is None
+            answer = generated
             if fallback:
                 answer = "根据知识库检索到的内容：\n\n" + "\n\n".join(
                     f"[{item['disease_id']}] {item['name']} · {item['section']}\n{item['text']}"
@@ -571,24 +574,23 @@ class RagEngine:
             "latency_ms": latency_ms,
             "vector_error": vector_error,
             "bm25_error": bm25_error,
+            "llm_error": llm_error,
         }
 
     def _generate_answer(
         self, query: str, citations: list[dict[str, Any]]
-    ) -> str | None:
+    ) -> tuple[str | None, str | None]:
         api_key = os.environ.get("PLANT_CARE_LLM_API_KEY")
         base_url = os.environ.get("PLANT_CARE_LLM_BASE_URL")
         model = os.environ.get("PLANT_CARE_LLM_MODEL", "deepseek-chat")
         if not api_key or not base_url:
-            return None
+            return None, "llm not configured"
 
         context = "\n\n".join(
             f"[{item['disease_id']}] {item['name']} · {item['section']}\n{item['text']}"
             for item in citations
         )
         try:
-            import httpx
-
             response = httpx.post(
                 f"{base_url.rstrip('/')}/chat/completions",
                 headers={"Authorization": f"Bearer {api_key}"},
@@ -612,6 +614,12 @@ class RagEngine:
                 timeout=25,
             )
             response.raise_for_status()
-            return response.json()["choices"][0]["message"]["content"]
-        except Exception:
-            return None
+            content = response.json()["choices"][0]["message"]["content"]
+            if not content or not str(content).strip():
+                return None, "empty completion"
+            return content, None
+        except httpx.HTTPStatusError as exc:
+            detail = exc.response.text[:200]
+            return None, f"http {exc.response.status_code}: {detail}"
+        except Exception as exc:  # noqa: BLE001 - surface reason to caller
+            return None, f"{type(exc).__name__}: {str(exc)[:200]}"

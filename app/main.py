@@ -1005,7 +1005,7 @@ def create_app(
         body: TaskGenerate,
         db: Session = Depends(get_session),
     ):
-        target = body.target_date or datetime.now(timezone.utc).date()
+        target = body.target_date or datetime.now().date()
         created, advanced = generate_due_tasks(db, target)
         return {
             "target_date": target.isoformat(),
@@ -1020,7 +1020,7 @@ def create_app(
     def mark_overdue(
         db: Session = Depends(get_session),
     ):
-        today = datetime.now(timezone.utc).date()
+        today = datetime.now().date()
         marked = mark_overdue_tasks(db, today)
         return {"target_date": today.isoformat(), "marked": marked}
 
@@ -1555,7 +1555,7 @@ def create_app(
         if body.result == "rejected":
             try:
                 rework = create_rework_task(
-                    db, task, datetime.now(timezone.utc).date()
+                    db, task, datetime.now().date()
                 )
             except ValueError:
                 db.rollback()
