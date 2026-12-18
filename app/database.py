@@ -12,7 +12,12 @@ class Base(DeclarativeBase):
 
 def build_database(url: str):
     connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
-    engine = create_engine(url, connect_args=connect_args)
+    engine = create_engine(
+        url,
+        connect_args=connect_args,
+        pool_pre_ping=True,
+        pool_recycle=3600,
+    )
     return engine, sessionmaker(bind=engine, expire_on_commit=False)
 
 
