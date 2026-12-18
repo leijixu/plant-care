@@ -53,6 +53,24 @@ def ensure_schema(engine) -> None:
         "status",
         "ALTER TABLE plant ADD COLUMN status VARCHAR(20) NOT NULL DEFAULT 'alive'",
     )
+    _add_missing_column(
+        engine,
+        "plant",
+        "entry_date",
+        "ALTER TABLE plant ADD COLUMN entry_date DATE NULL",
+    )
+    _add_missing_column(
+        engine,
+        "plant",
+        "position",
+        "ALTER TABLE plant ADD COLUMN position VARCHAR(100) NOT NULL DEFAULT ''",
+    )
+    _add_missing_column(
+        engine,
+        "work_order",
+        "disease_id",
+        "ALTER TABLE work_order ADD COLUMN disease_id INT NULL",
+    )
     for column, ddl in (
         ("status", "ALTER TABLE evidence ADD COLUMN status VARCHAR(20) NOT NULL DEFAULT 'confirmed'"),
         ("simulated", "ALTER TABLE evidence ADD COLUMN simulated BOOLEAN NOT NULL DEFAULT 1"),

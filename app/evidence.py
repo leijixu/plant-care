@@ -24,7 +24,7 @@ def canonical_hash(payload: dict[str, Any]) -> str:
 
 
 def order_payload(order: WorkOrder) -> dict[str, Any]:
-    return {
+    payload = {
         "id": order.id,
         "task_id": order.task_id,
         "worker_id": order.worker_id,
@@ -34,6 +34,9 @@ def order_payload(order: WorkOrder) -> dict[str, Any]:
         "remark": order.remark,
         "status": order.status,
     }
+    if order.disease_id is not None:
+        payload["disease_id"] = order.disease_id
+    return payload
 
 
 def acceptance_payload(acceptance: Acceptance) -> dict[str, Any]:

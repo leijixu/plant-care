@@ -61,6 +61,8 @@ class Plant(Base):
     species: Mapped[str] = mapped_column(String(100))
     quantity: Mapped[int] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(20), default="alive")
+    entry_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    position: Mapped[str] = mapped_column(String(100), default="")
 
 
 class PlantTransfer(Base):
@@ -146,6 +148,9 @@ class WorkOrder(Base):
     dosage: Mapped[str] = mapped_column(String(64))
     remark: Mapped[str] = mapped_column(String(500), default="")
     status: Mapped[str] = mapped_column(String(20), default="submitted")
+    disease_id: Mapped[int | None] = mapped_column(
+        ForeignKey("disease_kb.id"), nullable=True, index=True
+    )
 
 
 class Acceptance(Base):

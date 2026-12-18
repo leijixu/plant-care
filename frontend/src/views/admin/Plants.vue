@@ -12,6 +12,8 @@
         <el-table-column prop="id" label="ID" width="70" />
         <el-table-column prop="site_id" label="点位 ID" width="90" />
         <el-table-column prop="species" label="品种" />
+        <el-table-column prop="position" label="摆放位置" width="120" />
+        <el-table-column prop="entry_date" label="进场时间" width="110" />
         <el-table-column prop="quantity" label="数量" width="80" />
         <el-table-column prop="status" label="状态" width="100">
           <template #default="{ row }">
@@ -46,6 +48,12 @@
         <el-form-item label="品种">
           <el-input v-model="form.species" placeholder="例如：绿萝 / 发财树" />
         </el-form-item>
+        <el-form-item label="摆放位置">
+          <el-input v-model="form.position" placeholder="例如：前台靠窗 / 3F 走廊" />
+        </el-form-item>
+        <el-form-item label="进场时间">
+          <el-date-picker v-model="form.entry_date" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
+        </el-form-item>
         <el-form-item label="数量">
           <el-input-number v-model="form.quantity" :min="1" :max="9999" />
         </el-form-item>
@@ -77,7 +85,7 @@ const pageSize = 10
 const editingId = ref(null)
 const dialogVisible = ref(false)
 const saving = ref(false)
-const form = reactive({ site_id: null, species: '', quantity: 1, status: 'alive' })
+const form = reactive({ site_id: null, species: '', quantity: 1, status: 'alive', position: '', entry_date: '' })
 const pagedRows = computed(() =>
   rows.value.slice((page.value - 1) * pageSize, page.value * pageSize),
 )
@@ -101,6 +109,8 @@ function openCreate() {
   form.species = ''
   form.quantity = 1
   form.status = 'alive'
+  form.position = ''
+  form.entry_date = ''
   dialogVisible.value = true
 }
 
@@ -110,6 +120,8 @@ function openEdit(row) {
   form.species = row.species
   form.quantity = row.quantity
   form.status = row.status
+  form.position = row.position || ''
+  form.entry_date = row.entry_date || ''
   dialogVisible.value = true
 }
 
@@ -127,6 +139,8 @@ async function save() {
         species: form.species.trim(),
         quantity: form.quantity,
         status: form.status,
+        position: form.position.trim(),
+        entry_date: form.entry_date || null,
       },
     })
     ElMessage.success(editingId.value ? '植株已更新' : '植株台账已创建')

@@ -41,6 +41,8 @@ class PlantCreate(BaseModel):
     species: str = Field(min_length=1, max_length=100)
     quantity: int = Field(gt=0)
     status: str = Field(default="alive", pattern="^(alive|dead|removed)$")
+    entry_date: date | None = None
+    position: str = Field(default="", max_length=100)
 
 
 class PlantUpdate(PlantCreate):
@@ -125,6 +127,7 @@ class WorkOrderCreate(BaseModel):
     operation: str = Field(min_length=1, max_length=30)
     dosage: str = Field(min_length=1, max_length=64)
     remark: str = Field(default="", max_length=500)
+    disease_id: int | None = None
 
 
 class AcceptanceCreate(BaseModel):

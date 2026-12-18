@@ -84,19 +84,36 @@ def test_customer_site_plant_update_and_delete_guards(tmp_path) -> None:
 
     plant = client.post(
         "/api/plants",
-        json={"site_id": site["id"], "species": "绿萝", "quantity": 2},
+        json={
+            "site_id": site["id"],
+            "species": "绿萝",
+            "quantity": 2,
+            "entry_date": "2026-12-01",
+            "position": "前台靠窗",
+        },
         headers=admin,
     ).json()
+    assert plant["entry_date"] == "2026-12-01"
+    assert plant["position"] == "前台靠窗"
     assert client.delete(f"/api/sites/{site['id']}", headers=admin).status_code == 409
 
     updated_plant = client.put(
         f"/api/plants/{plant['id']}",
-        json={"site_id": site["id"], "species": "龟背竹", "quantity": 5, "status": "dead"},
+        json={
+            "site_id": site["id"],
+            "species": "龟背竹",
+            "quantity": 5,
+            "status": "dead",
+            "entry_date": "2026-12-10",
+            "position": "3F 走廊",
+        },
         headers=admin,
     )
     assert updated_plant.status_code == 200
     assert updated_plant.json()["species"] == "龟背竹"
     assert updated_plant.json()["quantity"] == 5
+    assert updated_plant.json()["position"] == "3F 走廊"
+    assert updated_plant.json()["entry_date"] == "2026-12-10"
 
     assert client.delete(f"/api/plants/{plant['id']}", headers=worker).status_code == 403
     assert client.delete(f"/api/plants/{plant['id']}", headers=admin).status_code == 204

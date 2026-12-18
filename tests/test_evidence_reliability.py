@@ -76,11 +76,18 @@ def login(client: TestClient, username: str, password: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
 
 
-def seed_order(client: TestClient) -> tuple[dict[str, str], dict[str, str], int]:
+def seed_order(
+    client: TestClient,
+    disease_id: int | None = None,
+    customer_name: str = "证据客户",
+    expect_status: int = 201,
+) -> tuple[dict[str, str], dict[str, str], int | None]:
     admin = login(client, "admin", "admin-pass")
     dispatcher = login(client, "dispatcher", "dispatcher-pass")
     worker = login(client, "worker", "worker-pass")
-    customer = client.post("/api/customers", json={"name": "证据客户"}, headers=admin).json()
+    customer = client.post(
+        "/api/customers", json={"name": customer_name}, headers=admin
+    ).json()
     site = client.post(
         "/api/sites",
         json={"customer_id": customer["id"], "name": "前台"},
@@ -112,20 +119,20 @@ def seed_order(client: TestClient) -> tuple[dict[str, str], dict[str, str], int]
         json={"target_date": "2026-12-18"},
         headers=dispatcher,
     ).json()["created"] == 1
-    task_id = client.get("/api/tasks", headers=worker).json()[0]["id"]
-    order = client.post(
-        "/api/work-orders",
-        json={
-            "task_id": task_id,
-            "work_time": "2026-12-18T10:00:00+08:00",
-            "operation": "浇水",
-            "dosage": "1L",
-            "remark": "状态正常",
-        },
-        headers=worker,
-    )
-    assert order.status_code == 201, order.text
-    return admin, dispatcher, order.json()["id"]
+    tasks = client.get("/api/tasks", headers=worker).json()
+    task_id = next(task["id"] for task in tasks if task["status"] == "pending")
+    payload = {
+        "task_id": task_id,
+        "work_time": "2026-12-18T10:00:00+08:00",
+        "operation": "浇水",
+        "dosage": "1L",
+        "remark": "状态正常",
+    }
+    if disease_id is not None:
+        payload["disease_id"] = disease_id
+    order = client.post("/api/work-orders", json=payload, headers=worker)
+    assert order.status_code == expect_status, order.text
+    return admin, dispatcher, order.json().get("id")
 
 
 def test_backend_failure_keeps_business_data_and_backoff(tmp_path: Path) -> None:
@@ -206,3 +213,48 @@ def test_retry_success_and_reconcile_detects_remote_mismatch(tmp_path: Path) -> 
     worker = login(client, "worker", "worker-pass")
     assert client.post("/api/evidence/retry", headers=worker).status_code == 403
     assert client.post("/api/evidence/reconcile", headers=worker).status_code == 403
+
+
+def test_work_order_disease_link_and_species_check(tmp_path: Path) -> None:
+    backend = FlakyBackend()
+    backend.fail_writes = False
+    client = make_client(tmp_path, backend)
+    admin = login(client, "admin", "admin-pass")
+    entry = client.post(
+        "/api/disease-kb",
+        json={
+            "species": "绿萝",
+            "name": "叶斑病",
+            "symptom": "叶片褐色斑点",
+            "cause": "高温高湿",
+            "treatment": "剪除病叶，喷施多菌灵",
+        },
+        headers=admin,
+    ).json()
+    admin, dispatcher, order_id = seed_order(client, disease_id=entry["id"])
+    orders = client.get("/api/work-orders", headers=admin).json()
+    assert orders[0]["disease_id"] == entry["id"]
+    verify = client.post(
+        f"/api/evidence/WORK_ORDER/{order_id}/verify", headers=admin
+    ).json()
+    assert verify["consistent"] is True
+    stored = client.get(f"/api/evidence/WORK_ORDER/{order_id}", headers=admin).json()
+    assert stored["status"] == "confirmed"
+
+    wrong = client.post(
+        "/api/disease-kb",
+        json={
+            "species": "龟背竹",
+            "name": "叶缘焦枯",
+            "symptom": "叶缘干枯",
+            "cause": "湿度低",
+            "treatment": "提高湿度",
+        },
+        headers=admin,
+    ).json()
+    seed_order(
+        client,
+        disease_id=wrong["id"],
+        customer_name="证据客户B",
+        expect_status=400,
+    )

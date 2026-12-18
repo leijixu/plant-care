@@ -531,7 +531,12 @@ def create_app(
             "id": plant.id,
             "site_id": plant.site_id,
             "species": plant.species,
+            "quantity": plant.quantity,
             "status": plant.status,
+            "entry_date": (
+                plant.entry_date.isoformat() if plant.entry_date else None
+            ),
+            "position": plant.position,
         }
 
     @app.put(
@@ -563,6 +568,10 @@ def create_app(
             "species": plant.species,
             "quantity": plant.quantity,
             "status": plant.status,
+            "entry_date": (
+                plant.entry_date.isoformat() if plant.entry_date else None
+            ),
+            "position": plant.position,
         }
 
     @app.delete(
@@ -656,6 +665,10 @@ def create_app(
                 "species": plant.species,
                 "quantity": plant.quantity,
                 "status": plant.status,
+                "entry_date": (
+                    plant.entry_date.isoformat() if plant.entry_date else None
+                ),
+                "position": plant.position,
             }
             for plant in db.scalars(query).all()
         ]
@@ -1094,6 +1107,7 @@ def create_app(
                 "dosage": order.dosage,
                 "remark": order.remark,
                 "status": order.status,
+                "disease_id": order.disease_id,
             }
             for order in db.scalars(query).all()
         ]
@@ -1339,6 +1353,13 @@ def create_app(
             raise HTTPException(403, "task is not assigned to you")
         if task.status not in {"pending", "overdue"}:
             raise HTTPException(409, "task is not pending or overdue")
+        if body.disease_id is not None:
+            disease = db.get(DiseaseKb, body.disease_id)
+            if disease is None or disease.status != "enabled":
+                raise HTTPException(404, "disease entry not found or disabled")
+            plant = db.get(Plant, task.plant_id)
+            if plant is None or disease.species != plant.species:
+                raise HTTPException(400, "disease species does not match plant")
         order = WorkOrder(
             **body.model_dump(exclude={"work_time", "worker_id"}),
             worker_id=identity.id,
@@ -1356,6 +1377,7 @@ def create_app(
         return {
             "id": order.id,
             "status": order.status,
+            "disease_id": order.disease_id,
             "evidence_id": evidence.id,
             "tx_hash": evidence.tx_hash,
         }
