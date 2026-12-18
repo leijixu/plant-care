@@ -139,6 +139,8 @@ class VerifyResponse(BaseModel):
     actual_hash: str
     photo_hash: str | None = None
     photos_consistent: bool = True
+    evidence_status: str = "confirmed"
+    simulated: bool = True
 
 
 class PhotoVerifyResponse(BaseModel):

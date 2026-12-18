@@ -281,8 +281,18 @@ class Evidence(Base):
     payload_json: Mapped[str] = mapped_column(Text)
     data_hash: Mapped[str] = mapped_column(String(64))
     photo_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    tx_hash: Mapped[str] = mapped_column(String(66), unique=True)
-    block_number: Mapped[int] = mapped_column(Integer)
+    tx_hash: Mapped[str | None] = mapped_column(
+        String(66), unique=True, nullable=True
+    )
+    block_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="confirmed")
+    simulated: Mapped[bool] = mapped_column(Boolean, default=True)
+    retry_count: Mapped[int] = mapped_column(Integer, default=0)
+    next_retry_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    receipt_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_error: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

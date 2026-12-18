@@ -69,8 +69,15 @@ async function verify(order) {
     const result = await apiRequest(`/evidence/WORK_ORDER/${order.id}/verify`, {
       method: 'POST',
     })
-    if (result.consistent) ElMessage.success('存证校验一致')
-    else ElMessage.error('存证校验不一致')
+    const source = result.simulated ? '本地账本回执，非链上' : '链上已确认'
+    const statusText = {
+      confirmed: '已确认',
+      pending: '待确认',
+      failed: '写入失败待重试',
+      manual: '需人工处理',
+    }[result.evidence_status] || result.evidence_status
+    if (result.consistent) ElMessage.success(`存证校验一致（${statusText} · ${source}）`)
+    else ElMessage.error(`存证校验不一致（${statusText} · ${source}）`)
   } catch (error) {
     ElMessage.error(error.message)
   }

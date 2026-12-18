@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Generator
 from datetime import datetime, timezone
+import json
 import logging
 import os
 from pathlib import Path
@@ -32,6 +33,8 @@ from .evidence import (
     LocalLedger,
     acceptance_payload,
     create_evidence,
+    reconcile_evidence,
+    retry_pending_evidence,
     order_payload,
     settlement_payload,
     transfer_payload,
@@ -1345,7 +1348,11 @@ def create_app(
         db.add(order)
         db.flush()
         evidence = create_evidence(db, ledger, "WORK_ORDER", order.id, order_payload(order))
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(409, "task already submitted") from None
         return {
             "id": order.id,
             "status": order.status,
@@ -1600,6 +1607,7 @@ def create_app(
         if evidence is None:
             raise HTTPException(404, "evidence not found")
         require_evidence_scope(db, identity, biz_type, biz_id)
+        receipt = json.loads(evidence.receipt_json) if evidence.receipt_json else None
         return {
             "biz_type": evidence.biz_type,
             "biz_id": evidence.biz_id,
@@ -1607,7 +1615,38 @@ def create_app(
             "photo_hash": evidence.photo_hash,
             "tx_hash": evidence.tx_hash,
             "block_number": evidence.block_number,
+            "status": evidence.status,
+            "simulated": evidence.simulated,
+            "retry_count": evidence.retry_count,
+            "next_retry_at": (
+                evidence.next_retry_at.isoformat()
+                if evidence.next_retry_at is not None
+                else None
+            ),
+            "last_error": evidence.last_error,
+            "receipt": receipt,
         }
+
+    @app.post(
+        "/api/evidence/retry",
+        dependencies=[Depends(require_roles("admin", "dispatcher"))],
+    )
+    def retry_evidence(
+        force: bool = False,
+        db: Session = Depends(get_session),
+    ):
+        result = retry_pending_evidence(db, ledger, force=force)
+        db.commit()
+        return result
+
+    @app.post(
+        "/api/evidence/reconcile",
+        dependencies=[Depends(require_roles("admin", "dispatcher"))],
+    )
+    def reconcile(
+        db: Session = Depends(get_session),
+    ):
+        return reconcile_evidence(db, ledger)
 
     @app.post(
         "/api/evidence/{biz_type}/{biz_id}/verify",
@@ -1690,6 +1729,8 @@ def create_app(
             actual_hash=current_hash,
             photo_hash=current_photo_hash,
             photos_consistent=photos_consistent,
+            evidence_status=evidence.status,
+            simulated=evidence.simulated,
         )
 
     if enable_test_routes:

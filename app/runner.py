@@ -8,11 +8,13 @@ import logging
 
 from fastapi import FastAPI
 
+from .evidence import retry_pending_evidence
 from .scheduling import generate_due_tasks, mark_overdue_tasks
 
 
 logger = logging.getLogger(__name__)
 GENERATION_INTERVAL_SECONDS = 24 * 60 * 60
+EVIDENCE_RETRY_INTERVAL_SECONDS = 60
 
 
 async def generation_loop(app: FastAPI) -> None:
@@ -33,17 +35,35 @@ async def generation_loop(app: FastAPI) -> None:
         await asyncio.sleep(GENERATION_INTERVAL_SECONDS)
 
 
+async def evidence_retry_loop(app: FastAPI) -> None:
+    while True:
+        try:
+            with app.state.session_factory() as db:
+                result = retry_pending_evidence(db, app.state.ledger)
+                db.commit()
+            if result["due"]:
+                logger.info("evidence retry: %s", result)
+        except Exception:
+            logger.exception("evidence retry failed")
+        await asyncio.sleep(EVIDENCE_RETRY_INTERVAL_SECONDS)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    task = asyncio.create_task(generation_loop(app))
+    tasks = [
+        asyncio.create_task(generation_loop(app)),
+        asyncio.create_task(evidence_retry_loop(app)),
+    ]
     try:
         yield
     finally:
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
 
 
 def install_scheduler(app: FastAPI) -> None:

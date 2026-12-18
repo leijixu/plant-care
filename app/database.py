@@ -53,6 +53,23 @@ def ensure_schema(engine) -> None:
         "status",
         "ALTER TABLE plant ADD COLUMN status VARCHAR(20) NOT NULL DEFAULT 'alive'",
     )
+    for column, ddl in (
+        ("status", "ALTER TABLE evidence ADD COLUMN status VARCHAR(20) NOT NULL DEFAULT 'confirmed'"),
+        ("simulated", "ALTER TABLE evidence ADD COLUMN simulated BOOLEAN NOT NULL DEFAULT 1"),
+        ("retry_count", "ALTER TABLE evidence ADD COLUMN retry_count INT NOT NULL DEFAULT 0"),
+        ("next_retry_at", "ALTER TABLE evidence ADD COLUMN next_retry_at DATETIME NULL"),
+        ("receipt_json", "ALTER TABLE evidence ADD COLUMN receipt_json TEXT NULL"),
+        ("last_error", "ALTER TABLE evidence ADD COLUMN last_error VARCHAR(255) NULL"),
+    ):
+        _add_missing_column(engine, "evidence", column, ddl)
+    if engine.dialect.name == "mysql" and "evidence" in inspect(engine).get_table_names():
+        with engine.begin() as connection:
+            connection.execute(
+                text("ALTER TABLE evidence MODIFY COLUMN tx_hash VARCHAR(66) NULL")
+            )
+            connection.execute(
+                text("ALTER TABLE evidence MODIFY COLUMN block_number INT NULL")
+            )
 
 
 def session_dependency(factory: sessionmaker[Session]) -> Generator[Session, None, None]:

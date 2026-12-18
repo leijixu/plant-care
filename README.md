@@ -120,6 +120,30 @@ powershell -ExecutionPolicy Bypass -File tools\demo_flow.ps1
 方案套用、生成任务、作业填报、验收、存证校验、病害问答。页面演示顺序和边界说明见
 `docs/答辩演示脚本.md`。
 
+## 存证状态机与重试
+
+- `evidence` 新增 `status`（pending/confirmed/failed/manual）、`simulated`、
+  `retry_count`、`next_retry_at`、`receipt_json`、`last_error`；`tx_hash`/`block_number`
+  允许为空（待写入前没有回执）。
+- 业务和存证在同一事务提交，但存证后端失败不会丢业务数据：记录标 `failed` 并返回，
+  按 1/5/30 分钟退避重试（应用内 60 秒扫描）；3 次重试仍失败转 `manual` 等人工处理。
+- `POST /api/evidence/retry?force=true`：管理员/调度员手动立即重试（含 `manual`）。
+- `POST /api/evidence/reconcile`：对账，返回 `checked`、`mismatched_count`、
+  `remote_missing`、`volatile_missing`；只读不改数据。
+- `GET /api/evidence/{biz_type}/{biz_id}` 返回状态、重试次数、下次重试时间、错误和回执。
+- `LocalLedger` 的回执固定 `simulated=true`（本地账本，非链上）；只有真实链接入
+  成功才可置 `simulated=false`。
+
+## 规模与并发测试
+
+```powershell
+.\.venv\Scripts\python.exe tools\scale_test.py
+```
+
+按开题设定灌入 50 点位、200 植株、每周 1 次 × 4 周约 800 条任务，并发提交 40 单并做
+重复提交竞态；结束后默认清理测试数据，报告写到 `.work\scale-report-*.json`。
+2026-12-18 实测结果见 `docs\规模与并发测试记录-2026-12-18.md`。
+
 ## VS Code
 
 1. 用 VS Code 打开文件夹 `G:\plant-care`。
