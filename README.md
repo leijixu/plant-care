@@ -13,7 +13,7 @@
 ## 运行
 
 ```powershell
-cd C:\Users\李嘉轩\Desktop\毕业设计\代码\plant-care
+cd G:\plant-care
 $env:PLANT_CARE_JWT_SECRET = "请替换为至少32字符的随机密钥"
 python -m uvicorn "app.main:create_app" --factory --reload
 ```
@@ -122,7 +122,7 @@ powershell -ExecutionPolicy Bypass -File tools\demo_flow.ps1
 
 ## VS Code
 
-1. 用 VS Code 打开文件夹 `C:\Users\李嘉轩\Desktop\毕业设计\代码\plant-care`。
+1. 用 VS Code 打开文件夹 `G:\plant-care`。
 2. 按 `Ctrl+Shift+P`，执行 `Python: Select Interpreter`，选择
    `.venv\Scripts\python.exe`。`.vscode/settings.json` 已默认指向它。
 3. 按 `F5`，选择 `FastAPI: create_app`，打开 <http://127.0.0.1:8000/docs>。
