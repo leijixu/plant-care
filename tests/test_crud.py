@@ -179,3 +179,33 @@ def test_plan_update_and_delete_rules(tmp_path) -> None:
     assert client.delete(f"/api/plans/{plan['id']}", headers=admin).status_code == 204
     remaining = client.get("/api/plans", headers=admin).json()
     assert all(item["id"] != plan["id"] for item in remaining)
+
+
+def test_plan_list_returns_standard_for_edit_round_trip(tmp_path) -> None:
+    """编辑页从列表回显后原样 PUT，作业标准不能被清空。"""
+    client = make_client(tmp_path)
+    admin = login(client, "admin", "admin-pass")
+
+    created = client.post(
+        "/api/plans",
+        json={
+            "species": "绿萝",
+            "operation": "浇水",
+            "cycle_days": 7,
+            "effective_from": "2026-01-01",
+            "standard": "土壤湿润但不积水",
+        },
+        headers=admin,
+    )
+    assert created.status_code == 201, created.text
+
+    listed = client.get("/api/plans", headers=admin).json()[0]
+    assert listed["standard"] == "土壤湿润但不积水"
+
+    payload = {key: listed[key] for key in (
+        "species", "operation", "cycle_days", "effective_from", "standard", "active"
+    )}
+    payload["cycle_days"] = 5
+    updated = client.put(f"/api/plans/{listed['id']}", json=payload, headers=admin)
+    assert updated.status_code == 200, updated.text
+    assert client.get("/api/plans", headers=admin).json()[0]["standard"] == "土壤湿润但不积水"
