@@ -1,4 +1,6 @@
-const API_BASE = '/api'
+// 相对于页面所在目录解析：根路径部署时是 /api，代理前缀下是 /proxy/4173/api。
+// 路由使用 hash 模式，所以页面路径始终是应用根目录。
+const API_BASE = new URL('api', window.location.href.split('#')[0]).pathname.replace(/\/$/, '')
 
 export async function apiRequest(path, options = {}) {
   const token = localStorage.getItem('plant_token')
@@ -16,6 +18,16 @@ export async function apiRequest(path, options = {}) {
     body,
     headers,
   })
+
+  if (response.status === 401 && token) {
+    // 登录态过期：清掉本地凭证并回到登录页，避免每个页面都弹一次错误。
+    localStorage.removeItem('plant_token')
+    localStorage.removeItem('plant_user')
+    const current = window.location.hash.slice(1) || '/'
+    window.location.hash = `#/login?redirect=${encodeURIComponent(current)}&expired=1`
+    window.location.reload()
+    throw new Error('登录已过期，请重新登录')
+  }
 
   if (!response.ok) {
     let message = `请求失败（${response.status}）`

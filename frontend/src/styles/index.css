@@ -1,0 +1,258 @@
+/* ==========================================================================
+   设计变量：清新自然风
+   主色取叶片深绿，背景用带一点绿调的米白，强调色只在状态上使用。
+   ========================================================================== */
+:root {
+  --pc-green-900: #14392a;
+  --pc-green-800: #1a4a36;
+  --pc-green-700: #226246;
+  --pc-green-600: #2a7a57;
+  --pc-green-500: #3d9a6e;
+  --pc-green-200: #c5e1d3;
+  --pc-green-100: #e3f1e8;
+  --pc-green-50: #f1f8f3;
+
+  --pc-amber: #d99a2b;
+  --pc-amber-bg: #fbf5ea;
+  --pc-red: #c8553d;
+  --pc-red-bg: #f9eeeb;
+  --pc-sky: #3b82a0;
+  --pc-sky-bg: #eaf3f7;
+
+  --pc-bg: #f5f8f4;
+  --pc-surface: #ffffff;
+  --pc-border: #e3ebe4;
+  --pc-border-strong: #d2ded5;
+  --pc-text: #1d2b24;
+  --pc-text-2: #56665c;
+  --pc-text-3: #8a978f;
+
+  --pc-radius-lg: 16px;
+  --pc-radius: 12px;
+  --pc-radius-sm: 8px;
+  --pc-shadow: 0 1px 2px rgba(20, 57, 42, 0.04), 0 4px 16px rgba(20, 57, 42, 0.05);
+  --pc-shadow-lg: 0 8px 32px rgba(20, 57, 42, 0.1);
+
+  --pc-font: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue',
+    sans-serif;
+
+  /* Element Plus 主题覆盖 */
+  --el-color-primary: #2a7a57;
+  --el-color-primary-light-3: #6aa289;
+  --el-color-primary-light-5: #94bcab;
+  --el-color-primary-light-7: #bfd7cc;
+  --el-color-primary-light-8: #d4e4dd;
+  --el-color-primary-light-9: #eaf1ee;
+  --el-color-primary-dark-2: #226246;
+  --el-color-success: #3d9a6e;
+  --el-color-success-light-3: #77b89a;
+  --el-color-success-light-5: #9eccb6;
+  --el-color-success-light-7: #c5e1d3;
+  --el-color-success-light-8: #d8ebe2;
+  --el-color-success-light-9: #ecf5f0;
+  --el-color-success-dark-2: #317b58;
+  --el-color-warning: #d99a2b;
+  --el-color-warning-light-3: #e4b86b;
+  --el-color-warning-light-5: #eccc95;
+  --el-color-warning-light-7: #f4e1bf;
+  --el-color-warning-light-8: #f7ebd5;
+  --el-color-warning-light-9: #fbf5ea;
+  --el-color-warning-dark-2: #ae7b22;
+  --el-color-danger: #c8553d;
+  --el-color-danger-light-3: #d88877;
+  --el-color-danger-light-5: #e4aa9e;
+  --el-color-danger-light-7: #eeccc5;
+  --el-color-danger-light-8: #f4ddd8;
+  --el-color-danger-light-9: #f9eeeb;
+  --el-color-danger-dark-2: #a04431;
+  --el-color-error: #c8553d;
+  --el-border-radius-base: 8px;
+  --el-border-color: var(--pc-border-strong);
+  --el-border-color-light: var(--pc-border);
+  --el-border-color-lighter: #edf2ee;
+  --el-text-color-primary: var(--pc-text);
+  --el-text-color-regular: var(--pc-text-2);
+  --el-text-color-secondary: var(--pc-text-3);
+  --el-bg-color-page: var(--pc-bg);
+  --el-font-family: var(--pc-font);
+
+  /* Vant 主题覆盖 */
+  --van-primary-color: #2a7a57;
+  --van-success-color: #3d9a6e;
+  --van-warning-color: #d99a2b;
+  --van-danger-color: #c8553d;
+  --van-background: var(--pc-bg);
+  --van-text-color: var(--pc-text);
+  --van-text-color-2: var(--pc-text-3);
+  --van-border-color: var(--pc-border);
+  --van-radius-md: 10px;
+  --van-radius-lg: 14px;
+
+  color: var(--pc-text);
+  background: var(--pc-bg);
+  font-family: var(--pc-font);
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
+  overflow-x: hidden;
+}
+
+body {
+  min-width: 320px;
+  background: var(--pc-bg);
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+/* ==========================================================================
+   通用布局
+   ========================================================================== */
+.pc-card {
+  background: var(--pc-surface);
+  border: 1px solid var(--pc-border);
+  border-radius: var(--pc-radius-lg);
+  box-shadow: var(--pc-shadow);
+}
+
+body .pc-card.el-card {
+  --el-card-border-color: var(--pc-border);
+  --el-card-border-radius: var(--pc-radius-lg);
+  --el-card-padding: 20px;
+}
+
+body .pc-card .el-card__header {
+  padding: 16px 20px;
+  font-weight: 600;
+  border-bottom-color: var(--pc-border);
+}
+
+.pc-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.pc-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.pc-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.pc-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+
+.pc-toolbar__left,
+.pc-toolbar__right {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.pc-muted {
+  color: var(--pc-text-3);
+  font-size: 13px;
+}
+
+.pc-sub {
+  display: block;
+  color: var(--pc-text-3);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.pc-pagination {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+@media (max-width: 1100px) {
+  .pc-grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 900px) {
+  .pc-grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 520px) {
+  .pc-grid-4 {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ==========================================================================
+   Element Plus 细节微调
+   ========================================================================== */
+body .el-table {
+  --el-table-header-bg-color: var(--pc-green-50);
+  --el-table-header-text-color: var(--pc-text-2);
+  --el-table-row-hover-bg-color: #f6faf7;
+  --el-table-border-color: var(--pc-border);
+}
+
+body .el-table th.el-table__cell {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+body .el-table .el-table__cell {
+  padding: 10px 0;
+}
+
+body .el-dialog {
+  --el-dialog-border-radius: var(--pc-radius-lg);
+  --el-dialog-padding-primary: 24px;
+}
+
+body .el-dialog__title {
+  font-weight: 600;
+}
+
+body .el-button {
+  font-weight: 500;
+}
+
+/* 默认 hover 用 light-3，深绿上会显得发白像禁用；改为略亮一档的绿色。 */
+body .el-button--primary {
+  --el-button-hover-bg-color: #33885f;
+  --el-button-hover-border-color: #33885f;
+  --el-button-active-bg-color: var(--el-color-primary-dark-2);
+  --el-button-active-border-color: var(--el-color-primary-dark-2);
+}
+
+body .el-tag {
+  border-radius: 999px;
+  font-weight: 500;
+}

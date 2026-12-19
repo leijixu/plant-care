@@ -159,14 +159,34 @@ powershell -ExecutionPolicy Bypass -File tools\demo_flow.ps1
 `.env` 已被 `.gitignore` 排除，里面放本机 SQLite 地址、随机 JWT 密钥和初始管理员
 密码。`launch.json` 会通过 `envFile` 读取它。新机器从 `.env.example` 复制一份再改。
 
+## 后端结构
+
+```text
+app/main.py              create_app() 工厂：建库、挂 app.state、注册路由、启动定时循环
+app/api/deps.py          依赖注入（数据库会话、存证后端、上传目录、RAG 引擎）
+app/api/routers/*.py     按业务拆分的接口：auth、users、customers、sites、plants、plans、
+                         tasks、work_orders、photos、evidence、statistics、transfers、
+                         settlements、disease；testing.py 仅在测试时挂载
+app/services/            序列化、数据权限、存证/照片完整性校验、统计等业务逻辑
+app/models.py / schemas.py / auth.py / evidence.py / rag.py / scheduling.py
+```
+
 ## 前端（Vue 3 单工程三端）
 
-`frontend/` 是 Vue 3 + Vite + Vue Router + Pinia 的单工程，包含三组路由：
+`frontend/` 是 Vue 3 + Vite + Vue Router + Pinia 的单工程，包含三组路由
+（hash 模式，地址形如 `/#/admin/dashboard`）：
 
-- `/admin`：运营/调度端，Element Plus；概览、客户、点位、植株、方案、任务、
-  工单验收；已接新增客户/点位/植株/方案、任务生成/逾期/改派。
-- `/worker`：养护作业端，Vant 手机布局；任务列表、作业填报、照片上传。
-- `/portal`：客户查询端；概览、点位/植株、工单、照片、存证校验、结算单。
+- `#/admin`：运营/调度端，Element Plus；概览、客户、点位、植株、方案、任务、
+  工单验收（含照片抽屉）、病害知识库。
+- `#/worker`：养护作业端，Vant 手机布局；任务分组列表、作业填报、照片上传、病害问答。
+- `#/portal`：客户查询端；概览、点位/植株、工单、照片、存证校验、结算单、病害问答。
+
+目录约定：`src/api/index.js` 按业务封装全部接口；`src/composables/` 是列表与表单弹窗的
+通用逻辑；`src/components/` 是页头、状态标签、统计卡、工单照片等公共组件；
+`src/constants/status.js` 统一维护状态码的中文文案与颜色；设计变量在 `src/styles/index.css`。
+
+构建使用相对路径（`base: './'`）且路由为 hash 模式，因此 `dist/` 可以放在任意子路径
+或代理前缀下直接访问，无需配置服务器路由回退。Element Plus / Vant 组件按需引入。
 
 启动：
 
@@ -186,7 +206,7 @@ npm run dev
 admin_demo / dispatcher_demo / worker_demo / customer_demo
 ```
 
-`/preview.html?as=admin|worker|customer` 是仅本地开发用的自动登录预览页，
+`/preview.html?as=admin|worker|customer`（可加 `&path=/admin/tasks`）是仅本地开发用的自动登录预览页，
 不会进入正式菜单；`npm run build` 输出到 `frontend/dist/`。
 
 ## 环境

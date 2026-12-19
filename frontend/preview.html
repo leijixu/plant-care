@@ -22,7 +22,7 @@
         customer: '/portal/home',
       }
       ;(async () => {
-        const response = await fetch('/api/auth/login', {
+        const response = await fetch('api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -37,7 +37,7 @@
         const data = await response.json()
         localStorage.setItem('plant_token', data.access_token)
         localStorage.setItem('plant_user', JSON.stringify(data.user))
-        location.replace(path || target[role] || target.admin)
+        location.replace('./#' + (path || target[role] || target.admin))
       })()
     </script>
   </body>

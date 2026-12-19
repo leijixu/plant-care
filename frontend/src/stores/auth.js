@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { apiRequest } from '../api/client'
+import { authApi } from '../api'
 
 function readUser() {
   try {
@@ -26,10 +26,7 @@ export const useAuthStore = defineStore('auth', {
   },
   actions: {
     async login(username, password) {
-      const data = await apiRequest('/auth/login', {
-        method: 'POST',
-        body: { username, password },
-      })
+      const data = await authApi.login(username, password)
       this.token = data.access_token
       this.user = data.user
       localStorage.setItem('plant_token', data.access_token)
