@@ -1061,17 +1061,26 @@ def create_app(
                 .join(Site, Site.id == Plant.site_id)
                 .where(Site.customer_id == identity.customer_id)
             )
+        tasks = db.scalars(query).all()
+        plant_ids = {task.plant_id for task in tasks}
+        species_by_plant = {
+            plant.id: plant.species
+            for plant in db.scalars(
+                select(Plant).where(Plant.id.in_(plant_ids))
+            ).all()
+        }
         return [
             {
                 "id": task.id,
                 "plant_id": task.plant_id,
+                "species": species_by_plant.get(task.plant_id, ""),
                 "plan_date": task.plan_date.isoformat(),
                 "assignee_id": task.assignee_id,
                 "operation": task.operation,
                 "status": task.status,
                 "rework_of_task_id": task.rework_of_task_id,
             }
-            for task in db.scalars(query).all()
+            for task in tasks
         ]
 
     @app.get(

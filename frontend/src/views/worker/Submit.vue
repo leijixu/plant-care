@@ -65,12 +65,9 @@ async function loadDiseaseOptions() {
     const tasks = await apiRequest('/tasks')
     const task = tasks.find((item) => item.id === taskId)
     if (!task) return
-    const plants = await apiRequest('/plants')
-    const plant = plants.find((item) => item.id === task.plant_id)
-    if (!plant) return
     const rows = await apiRequest('/disease-kb?status_value=enabled')
     diseaseColumns.value = rows
-      .filter((row) => row.species === plant.species)
+      .filter((row) => row.species === task.species)
       .map((row) => ({ text: `${row.name}（${row.species}）`, value: row.id }))
   } catch {
     diseaseColumns.value = []
