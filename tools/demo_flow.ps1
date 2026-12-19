@@ -115,7 +115,7 @@ $order = Call-Api -Method Post -Path "/api/work-orders" -Headers $worker -Body @
     task_id = $task.id
     worker_id = $workerId
     work_time = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ss")
-    operation = $task.operation
+    operation = "浇水"
     dosage = "浇水 800ml"
     remark = "演示脚本自动提交"
 }
