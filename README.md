@@ -122,6 +122,13 @@ powershell -ExecutionPolicy Bypass -File tools\demo_flow.ps1
 方案套用、生成任务、作业填报、验收、存证校验、病害问答。页面演示顺序和边界说明见
 `docs/答辩演示脚本.md`。
 
+重置成一套宁波本地的真实演示数据（4 客户、10 点位、20 条植株台账、13 个方案、
+约 56 条任务和 12 条知识库，保留四个演示账号）：
+
+```powershell
+.\.venv\Scripts\python.exe tools\seed_realistic_demo.py --reset
+```
+
 ## 存证状态机与重试
 
 - `evidence` 新增 `status`（pending/confirmed/failed/manual）、`simulated`、
