@@ -113,8 +113,10 @@ def verify_evidence_record(
         current_payload["status"] = frozen_payload["status"]
     current_hash = canonical_hash(current_payload)
     chain_hash = ledger.read_hash(biz_type, biz_id)
-    if getattr(ledger, "requires_remote_hash", True):
-        chain_ok = chain_hash == evidence.data_hash
+    if evidence.simulated:
+        chain_ok = True
+    elif getattr(ledger, "requires_remote_hash", True):
+        chain_ok = chain_hash is not None and chain_hash == evidence.data_hash
     else:
         chain_ok = True
     consistent = (

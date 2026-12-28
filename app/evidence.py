@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import os
+import subprocess
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -11,6 +14,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .models import Acceptance, Evidence, PlantTransfer, Settlement, WorkOrder
+
+
+logger = logging.getLogger(__name__)
 
 
 def canonical_hash(payload: dict[str, Any]) -> str:
@@ -117,6 +123,120 @@ class LocalLedger:
     def read_hash(self, biz_type: str, biz_id: int) -> str | None:
         record = self._records.get((biz_type, biz_id))
         return record[0] if record else None
+
+
+class FiscoCliBackend:
+    """FISCO BCOS adapter using an isolated Python 3.10 SDK subprocess."""
+
+    requires_remote_hash = True
+    simulated = False
+
+    def __init__(
+        self,
+        python_exe: str,
+        sdk_dir: str,
+        bridge_path: str,
+        rpc_url: str,
+        contract: str,
+        abi_path: str,
+        biz_prefix: str = "",
+        timeout: int = 40,
+    ) -> None:
+        self.python_exe = python_exe
+        self.sdk_dir = sdk_dir
+        self.bridge_path = bridge_path
+        self.rpc_url = rpc_url
+        self.contract = contract
+        self.abi_path = abi_path
+        self.biz_prefix = biz_prefix
+        self.timeout = timeout
+
+    def _key_type(self, biz_type: str) -> str:
+        return f"{self.biz_prefix}:{biz_type}" if self.biz_prefix else biz_type
+
+    def _run(self, args: list[str]) -> dict:
+        env = os.environ.copy()
+        env.update(
+            {
+                "FISCO_RPC": self.rpc_url,
+                "FISCO_CONTRACT": self.contract,
+                "FISCO_ABI": self.abi_path,
+            }
+        )
+        completed = subprocess.run(
+            [self.python_exe, self.bridge_path, *args],
+            cwd=self.sdk_dir,
+            capture_output=True,
+            text=True,
+            timeout=self.timeout,
+            env=env,
+        )
+        if completed.returncode != 0:
+            raise RuntimeError(
+                f"fisco bridge failed: {completed.stderr.strip()[-300:]}"
+            )
+        output = completed.stdout.strip().splitlines()
+        if not output:
+            raise RuntimeError("fisco bridge returned empty output")
+        try:
+            return json.loads(output[-1])
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"fisco bridge bad json: {output[-1][:200]}") from exc
+
+    def write(self, biz_type: str, biz_id: int, data_hash: str) -> Receipt:
+        payload = self._run(
+            ["write", self._key_type(biz_type), str(biz_id), data_hash]
+        )
+        if not payload.get("exists"):
+            raise RuntimeError(payload.get("error", "fisco write failed"))
+        if payload.get("same") is False:
+            raise RuntimeError("fisco already stores a different hash for this key")
+        if "tx_hash" not in payload:
+            return Receipt(
+                tx_hash="already-on-chain",
+                block_number=int(payload.get("block_number") or 0),
+                simulated=False,
+                backend="fisco",
+            )
+        status = str(payload.get("status"))
+        if status not in {"0", "0x0"}:
+            raise RuntimeError(f"fisco transaction failed: status={status}")
+        return Receipt(
+            tx_hash=payload["tx_hash"],
+            block_number=int(payload["block_number"]),
+            simulated=False,
+            backend="fisco",
+        )
+
+    def read_hash(self, biz_type: str, biz_id: int) -> str | None:
+        payload = self._run(["read", self._key_type(biz_type), str(biz_id)])
+        return payload.get("data_hash") if payload.get("exists") else None
+
+
+def build_evidence_backend() -> EvidenceBackend:
+    kind = os.environ.get("PLANT_CARE_EVIDENCE_BACKEND", "local").lower()
+    if kind != "fisco":
+        return LocalLedger()
+    required = {
+        "python": os.environ.get("PLANT_CARE_FISCO_PYTHON"),
+        "sdk_dir": os.environ.get("PLANT_CARE_FISCO_SDK_DIR"),
+        "bridge": os.environ.get("PLANT_CARE_FISCO_BRIDGE"),
+        "contract": os.environ.get("PLANT_CARE_FISCO_CONTRACT"),
+        "abi": os.environ.get("PLANT_CARE_FISCO_ABI"),
+    }
+    missing = [key for key, value in required.items() if not value]
+    if missing:
+        logger.warning("FISCO backend requested but missing config: %s", missing)
+        return LocalLedger()
+    return FiscoCliBackend(
+        python_exe=required["python"],
+        sdk_dir=required["sdk_dir"],
+        bridge_path=required["bridge"],
+        rpc_url=os.environ.get("PLANT_CARE_FISCO_RPC", "http://127.0.0.1:8545"),
+        contract=required["contract"],
+        abi_path=required["abi"],
+        biz_prefix=os.environ.get("PLANT_CARE_FISCO_BIZ_PREFIX", ""),
+    )
 
 
 RETRY_DELAYS_MINUTES = (1, 5, 30)
@@ -253,7 +373,7 @@ def reconcile_evidence(db: Session, backend: EvidenceBackend) -> dict[str, Any]:
         if local_hash != evidence.data_hash:
             reasons.append("payload_hash_mismatch")
         remote = None
-        if evidence.status == "confirmed":
+        if evidence.status == "confirmed" and not getattr(backend, "volatile", False):
             remote = backend.read_hash(evidence.biz_type, evidence.biz_id)
             if remote is None:
                 if getattr(backend, "volatile", False):

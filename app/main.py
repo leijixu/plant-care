@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from .api.routers import api_routers, test_router
 from .auth import TokenCodec
 from .database import Base, build_database, ensure_schema
-from .evidence import EvidenceBackend, LocalLedger
+from .evidence import EvidenceBackend, build_evidence_backend
 from .photos import default_upload_dir
 from .rag import RagEngine
 from .runner import install_scheduler
@@ -35,7 +35,7 @@ def create_app(
     app = FastAPI(title="Plant Care Minimal Service", version="0.1.0")
     app.state.engine = engine
     app.state.session_factory = factory
-    app.state.ledger = backend or LocalLedger()
+    app.state.ledger = backend or build_evidence_backend()
     app.state.upload_dir = (
         Path(upload_dir).resolve() if upload_dir is not None else default_upload_dir()
     )

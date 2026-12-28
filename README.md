@@ -143,6 +143,14 @@ powershell -ExecutionPolicy Bypass -File tools\demo_flow.ps1
 - `LocalLedger` 的回执固定 `simulated=true`（本地账本，非链上）；只有真实链接入
   成功才可置 `simulated=false`。
 
+### FISCO 真实链接入（可选）
+
+- `PLANT_CARE_EVIDENCE_BACKEND=fisco` 时，存证通过 Python 3.10 SDK 桥写入
+  `EvidenceStore` 合约，回执带真实 `tx_hash`/`block_number`（`simulated=false`）。
+- 桥接脚本 `tools/fisco/bridge.py`，合约 ABI `tools/fisco/evidence.abi`；
+  配置项和 WSL 链的启动/限制见 `docs/FISCO接入说明.md`。
+- 链不可用时业务提交不受影响：存证进入 `failed` 并按 1/5/30 分钟重试。
+
 ## 规模与并发测试
 
 ```powershell
